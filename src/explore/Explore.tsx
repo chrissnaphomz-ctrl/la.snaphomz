@@ -12,6 +12,7 @@ import type { Label } from "../story/chapters";
 import type { HazardGeometry, Route } from "../types";
 import type { RouteSummary } from "../features/contracts";
 import { clearNavigationRoute3d, drawNavigationRoute3d } from "../navigation/Route3D";
+import { mayApplyInitialCamera } from "./cameraOwnership";
 
 /**
  * The look-around view: Google's photorealistic 3D mesh, opened on exactly the camera the
@@ -1228,11 +1229,16 @@ export function Explore({
           const wait = backdrop ? 0 : Math.max(0, mountedAt + minWait - performance.now());
           setTimeout(() => {
             if (!alive) return;
-            const now = toGoogle(backdrop && follow?.current ? follow.current : getCamera(), height);
-            map3d.center = now.center;
-            map3d.range = now.range;
-            map3d.tilt = now.tilt;
-            map3d.heading = now.heading;
+            // An address can land on its home while Google is still completing startup. Once a
+            // home owns the backdrop camera, this delayed initial sync must not restore the much
+            // wider story pose and pull away from the property a few seconds later.
+            if (mayApplyInitialCamera(backdrop, focus.current.id, focus.current.flying)) {
+              const now = toGoogle(backdrop && follow?.current ? follow.current : getCamera(), height);
+              map3d.center = now.center;
+              map3d.range = now.range;
+              map3d.tilt = now.tilt;
+              map3d.heading = now.heading;
+            }
             setTimeout(() => alive && setState("ready"), backdrop ? 0 : 350);
           }, wait);
         };
