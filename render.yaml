@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: snaphomz-la
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    domains:
+      - la.snaphomz.com
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: CORS_ORIGINS
+        value: https://snaphomz-la.onrender.com,https://la.snaphomz.com
+      - key: VITE_GOOGLE_MAPS_KEY
+        sync: false
+      - key: REAPI_API_KEY
+        sync: false

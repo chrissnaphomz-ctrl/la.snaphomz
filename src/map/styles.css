@@ -1,0 +1,335 @@
+/*
+ * Map chrome: the control cluster and the locator inset. Scoped `.mc-` and `.loc-` so it sits
+ * beside the story, the discovery column and the property panel without touching them.
+ * Touch targets are 44 px on phones; reduced motion removes every transition.
+ */
+
+/* ---------------------------------------------------------------- controls */
+
+/* One compact row in the bottom-right corner, clear of the hero's text (bottom-left) and of the
+   chapter rail (right edge). It reads right-to-left so the row grows away from the rail. */
+.mc {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 18px;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 190px);
+}
+
+.mc-tools {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mc-cluster {
+  display: flex;
+  flex-direction: row;
+  gap: 2px;
+  padding: 3px;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  backdrop-filter: blur(10px);
+}
+
+.mc-relative {
+  position: relative;
+}
+
+.mc-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  transition: background 160ms, border-color 160ms, color 160ms;
+}
+
+.mc-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.mc-btn:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 1px;
+}
+
+.mc-btn.is-on {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.mc-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.mc-3d {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  width: auto;
+  padding: 0 11px;
+}
+
+.mc-layers {
+  position: absolute;
+  /* Anchored to the cluster's right edge: the cluster sits ~150 px from the right already, so a
+     left-anchored 220 px menu would open off the side of the screen. */
+  right: 0;
+  bottom: calc(100% + 8px);
+  min-width: 220px;
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+  padding: 10px;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mc-layer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+}
+
+.mc-layer:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mc-layer:focus-within {
+  outline: 2px solid var(--lime);
+  outline-offset: -2px;
+}
+
+.mc-layer input {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+  position: relative;
+}
+
+.mc-layer input:checked {
+  border-color: var(--lime);
+  background: var(--lime);
+}
+
+.mc-layer input:checked::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  background: #0b1220;
+  clip-path: polygon(14% 48%, 0 62%, 40% 100%, 100% 20%, 86% 8%, 38% 74%);
+}
+
+/* The way back to the tour is the one action that must never be missed, so it leads the row. */
+.mc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: min(70vw, 460px);
+  order: -1;
+}
+
+.mc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.92);
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 13px;
+  cursor: pointer;
+  transition: border-color 180ms, color 180ms, background 180ms;
+}
+
+.mc-pill:hover {
+  border-color: var(--lime);
+  color: #fff;
+}
+
+.mc-pill:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+.mc-pill-lime {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+/* ---------------------------------------------------------------- locator */
+
+/* The inset stacks directly above the control row in the same corner, so all map chrome lives in
+   one place and the story's text keeps the left half of the screen to itself. */
+.loc {
+  position: fixed;
+  right: 150px;
+  bottom: 76px;
+  z-index: 25;
+  width: 172px;
+  padding: 6px;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.loc svg {
+  display: block;
+  border-radius: 8px;
+}
+
+.loc-label {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+.loc-hits {
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+}
+
+.loc-hit {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.loc-hit:hover {
+  background: rgba(220, 247, 99, 0.25);
+}
+
+.loc-hit:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 1px;
+}
+
+/* ---------------------------------------------------------------- phones */
+
+@media (max-width: 900px) {
+  /* On a phone the bottom edge belongs to the story: the chips scroll at 706 px, the chapter rail at
+     768 px and the scroll hint at 798 px. So the controls move to the top-right, directly under the
+     header, where the map has nothing but sky. Two rows: the pills (the way back into the tour) then
+     the tools, both right-aligned and wrapping if the row runs out of width. */
+  .mc {
+    left: auto;
+    right: 10px;
+    top: calc(73px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    justify-content: flex-start;
+    max-width: calc(100vw - 20px);
+    gap: 8px;
+  }
+
+  .mc-tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: calc(100vw - 20px);
+  }
+
+  .mc-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* Two-finger twist already rotates the map on a phone, so the two rotate buttons are redundant
+     there and their width is what pushed the row onto a second line. */
+  .mc-rot {
+    display: none;
+  }
+
+  .mc-3d {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
+  /* The pills lead, because "Resume tour" is the action a reader must never have to hunt for. */
+  .mc-pills {
+    order: -1;
+    justify-content: flex-end;
+    max-width: calc(100vw - 20px);
+  }
+
+  .mc-layers {
+    right: 0;
+    min-width: min(78vw, 260px);
+    max-height: 52vh;
+  }
+
+  /* A half or full property sheet owns the lower screen; the controls step aside rather than
+     float over the sheet's content. */
+  body:has(.prop-panel[data-sheet="half"]) .mc,
+  body:has(.prop-panel[data-sheet="expanded"]) .mc {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .loc {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-btn,
+  .mc-pill {
+    transition: none;
+  }
+
+  /* The compass needle and the 3D button are the only things that move without a transition;
+     no animation is attached to them, so nothing else to switch off here. */
+}

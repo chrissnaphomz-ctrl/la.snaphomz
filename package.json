@@ -1,0 +1,40 @@
+{
+  "name": "neighborhood-aerial",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node --experimental-strip-types server/index.ts",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "data": "python3 -I scripts/build_neighborhood.py && node scripts/postprocess_neighborhoods.mjs cities/la/data",
+    "data:post": "node scripts/postprocess_neighborhoods.mjs cities/la/data",
+    "data:active": "python3 scripts/fetch_active_listings.py",
+    "export:atlas": "python3 -I scripts/export_atlas.py",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
+    "perf": "node scripts/perf-check.mjs",
+    "data:discovery": "python3 -I scripts/build_discovery_index.py"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "maplibre-gl": "^5.15.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "playwright": "^1.66.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.7"
+  }
+}

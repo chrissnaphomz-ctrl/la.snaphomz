@@ -1,0 +1,457 @@
+/* Nearby places and routing. Scoped to .nav-, in the app's own tokens (see styles.css :root). */
+
+.nav-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding: 84px 24px 24px;
+  background: radial-gradient(ellipse at right top, rgba(11, 18, 32, 0) 30%, rgba(11, 18, 32, 0.55) 100%);
+  animation: nav-fade 200ms ease;
+}
+
+@keyframes nav-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.nav {
+  width: min(400px, 100%);
+  max-height: min(calc(100vh - 108px), 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 18px 16px;
+  background: var(--panel-strong);
+  /* The chapter rail and the locator sit under this panel, and 0.92 alpha alone let their labels
+     read straight through the surface. Blurring the backdrop makes the panel opaque where it
+     matters without darkening the map around it — the same treatment the property sheet uses. */
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.94);
+  animation: nav-rise 240ms ease;
+}
+
+@keyframes nav-rise {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.nav-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.nav-kicker {
+  margin: 0 0 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--lime);
+}
+
+.nav-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 22px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.nav-close {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: border-color 160ms, color 160ms;
+}
+
+.nav-close:hover,
+.nav-close:focus-visible {
+  border-color: var(--lime);
+  color: #fff;
+  outline: none;
+}
+
+/* Travel mode: a segmented control, four equal stops. */
+.nav-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.nav-mode {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  padding: 8px 4px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 160ms, color 160ms;
+}
+
+.nav-mode:hover {
+  color: #fff;
+}
+
+.nav-mode.is-on {
+  background: var(--lime);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.nav-mode:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+/* The chosen route: name, figure, and above all its basis. */
+.nav-summary {
+  padding: 12px 14px;
+  background: rgba(220, 247, 99, 0.1);
+  border: 1px solid rgba(220, 247, 99, 0.42);
+  border-radius: 12px;
+}
+
+.nav-summary.is-estimate {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--line);
+}
+
+.nav-summary-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nav-summary-time {
+  margin: 2px 0 0;
+  font-family: var(--mono);
+  font-size: 18px;
+  color: var(--lime);
+}
+
+.nav-summary.is-estimate .nav-summary-time {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.nav-summary-km {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.nav-basis {
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.nav-basis.is-routed {
+  color: var(--lime);
+}
+
+.nav-basis.is-estimate {
+  color: var(--orange);
+}
+
+/* Category tabs scroll horizontally on a phone rather than wrapping into three rows. The trailing
+   fade is what says "this row continues": without it the last visible chip is cut mid-word and
+   reads as a clipped label rather than as something to scroll. */
+.nav-cats {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  /* The trailing padding is the room the fade needs. Without it, scrolling all the way right parks
+     the last chip underneath the fade and fades out the very label the reader just scrolled to. */
+  padding: 0 28px 2px 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+.nav-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-cat {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: border-color 160ms, color 160ms, background 160ms;
+}
+
+.nav-cat:hover {
+  border-color: var(--lime);
+  color: #fff;
+}
+
+.nav-cat.is-on {
+  background: rgba(220, 247, 99, 0.16);
+  border-color: var(--lime);
+  color: #fff;
+}
+
+.nav-cat:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+.nav-cat-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.nav-cat.is-on .nav-cat-count {
+  color: var(--lime);
+}
+
+/* The list is the only thing that scrolls; the head and tabs stay put. */
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+  margin-right: -6px;
+  padding-right: 6px;
+}
+
+.nav-place {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 9px 10px;
+  cursor: pointer;
+  transition: background 140ms, border-color 140ms;
+}
+
+.nav-place:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.nav-place.is-chosen {
+  background: rgba(220, 247, 99, 0.12);
+  border-color: rgba(220, 247, 99, 0.5);
+}
+
+.nav-place:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: -2px;
+}
+
+.nav-place-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nav-place-name {
+  font-size: 14px;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-place-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.nav-place-figure {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.nav-figure {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--lime);
+}
+
+/* An estimate is never the lime of a routed figure. */
+.nav-figure.is-estimate {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.nav-figure-tag {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.nav-figure-tag.is-estimate {
+  color: var(--orange);
+}
+
+/* A quiet pulse while the matrix is in flight: no spinner glyph, no layout shift. */
+.nav-checking {
+  display: inline-block;
+  width: 22px;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.14), rgba(220, 247, 99, 0.55), rgba(255, 255, 255, 0.14));
+  background-size: 200% 100%;
+  animation: nav-shimmer 1.1s linear infinite;
+}
+
+@keyframes nav-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.nav-note,
+.nav-foot {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.nav-note.is-warn {
+  color: var(--orange);
+}
+
+.nav-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.nav-empty {
+  margin: 0;
+  padding: 18px 4px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* ---------------------------------------------------------------- phones */
+
+@media (max-width: 900px) {
+  .nav-scrim {
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+    background: rgba(11, 18, 32, 0.55);
+  }
+
+  .nav {
+    width: 100%;
+    max-height: 82dvh;
+    border-radius: 18px 18px 0 0;
+    border-bottom: 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    animation: nav-sheet 260ms ease;
+  }
+
+  @keyframes nav-sheet {
+    from {
+      transform: translateY(28px);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  /* The tabs need a decent tap target at 390 px, which four mode buttons at 12 px do not give. */
+  .nav-mode {
+    padding: 10px 2px;
+    font-size: 11px;
+  }
+
+  .nav-place {
+    padding: 11px 8px;
+  }
+
+  .nav-list {
+    /* Leave the safe-area padding visible under the last row. */
+    padding-bottom: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-scrim,
+  .nav,
+  .nav-checking {
+    animation: none;
+  }
+
+  .nav-checking {
+    background: rgba(255, 255, 255, 0.2);
+  }
+}
+
+/* Both surfaces dock to the same right-hand column, so the property sheet steps aside while the
+   nearby panel is open. Otherwise the two translucent panels stack and each one's text shows
+   through the other. */
+body:has(.nav) .prop-panel {
+  visibility: hidden;
+}

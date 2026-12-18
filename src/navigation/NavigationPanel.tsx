@@ -1,0 +1,284 @@
+import {Credit} from "./Credit";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { NavigationProps, RouteTarget } from "../features/contracts";
+import { TRAVEL_MODES, routeMatrix, type MatrixEntry, type TravelMode } from "./service";
+import "./styles.css";
+
+const CATEGORY_ORDER = ["grocery", "cafe", "restaurant", "park", "beach", "rail", "school"] as const;
+
+const CATEGORY_LABEL: Record<string, string> = {
+  grocery: "Groceries",
+  cafe: "Cafes",
+  restaurant: "Restaurants",
+  park: "Parks",
+  beach: "Beach",
+  rail: "Transit",
+  school: "Schools",
+  pharmacy: "Pharmacies",
+  gym: "Gyms",
+  library: "Libraries",
+  playground: "Playgrounds",
+  dogpark: "Dog parks",
+  bar: "Bars",
+  market: "Markets",
+  hospital: "Hospitals",
+  bus: "Bus stops",
+};
+
+/** Above this the list stops being a comparison: nobody weighs 275 restaurants by travel time. */
+const PER_CATEGORY = 8;
+
+type Place = { name: string; lon: number; lat: number; category: string; key: string; distanceM: number };
+
+
+function labelFor(category: string): string {
+  return CATEGORY_LABEL[category] ?? category.charAt(0).toUpperCase() + category.slice(1);
+}
+
+/** Distance in metres, for sorting and for the "1.2 km away" line. Mirrors lib/geo's formula. */
+function metres(from: { lon: number; lat: number }, to: { lon: number; lat: number }): number {
+  const radius = 6_371_000;
+  const phi1 = (from.lat * Math.PI) / 180;
+  const phi2 = (to.lat * Math.PI) / 180;
+  const dPhi = ((to.lat - from.lat) * Math.PI) / 180;
+  const dLambda = ((to.lon - from.lon) * Math.PI) / 180;
+  const h = Math.sin(dPhi / 2) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) ** 2;
+  return 2 * radius * Math.asin(Math.sqrt(h));
+}
+
+function formatDistance(distance: number): string {
+  if (distance < 1000) return `${Math.round(distance / 10) * 10} m`;
+  return `${(distance / 1000).toFixed(distance < 10_000 ? 1 : 0)} km`;
+}
+
+function formatTime(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
+}
+
+function timeOf(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+export function NavigationPanel({ initialCategory, origin, localPlaces, route, routeState,fitRoute, onRoute, onClose, nearbyUnavailable }: NavigationProps) {
+  const titleId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [mode, setMode] = useState<TravelMode>(route?.mode ?? "driving");
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const [figures, setFigures] = useState<Record<string, MatrixEntry>>({});
+  const [matrixState, setMatrixState] = useState<"idle" | "loading" | "done" | "unavailable">("idle");
+
+  const places = useMemo<Place[]>(() => {
+    const seen = new Set<string>();
+    const out: Place[] = [];
+    for (const place of localPlaces) {
+      // Some points in the neighborhood files carry a coordinate and no name at all. A blank row
+      // cannot be identified, compared or routed to, and inventing a label would be making up
+      // geography, so those points are simply left out of the list.
+      const name = place.name.trim();
+      if (!name) continue;
+      const key = `${name.slice(0,34)}|${Math.round(place.lat * 1e5)}|${Math.round(place.lon * 1e5)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...place, name, key, distanceM: metres(origin, place) });
+    }
+    // A stable tiebreak on the key keeps React keys and reads in the same order every time.
+    return out.sort((a, b) => a.distanceM - b.distanceM || a.key.localeCompare(b.key));
+  }, [localPlaces, origin]);
+
+  /** Categories that actually have places here, in the app's canonical order. */
+  const categories = useMemo(() => {
+    const present = new Set(places.map((place) => place.category));
+    if(initialCategory)present.add(initialCategory);
+    const ordered = CATEGORY_ORDER.filter((id) => present.has(id));
+    const rest = [...present].filter((id) => !(CATEGORY_ORDER as readonly string[]).includes(id)).sort();
+    return [...ordered, ...rest];
+  }, [places,initialCategory]);
+
+  const [category, setCategory] = useState<string>(initialCategory ?? categories[0] ?? "grocery");
+
+  // The category the reader was looking at may not exist in another neighborhood's file.
+  useEffect(() => {
+    if (categories.length > 0 && !categories.includes(category)) {
+      setCategory(categories[0]);
+      setFigures({});
+    }
+  }, [categories, category]);
+
+  const visible = useMemo(() => places.filter((place) => place.category === category).slice(0, PER_CATEGORY), [places, category]);
+  useEffect(() => {
+    const shown = visible;
+    setFigures({});
+    if(!shown.length){setMatrixState("done");return;}
+    let cancelled = false;
+    setMatrixState("loading");
+    const targets: RouteTarget[] = shown.map((place) => ({ id: place.key, name: place.name, address: "", lon: place.lon, lat: place.lat }));
+    void routeMatrix(origin, targets, mode).then((result) => {
+      if (cancelled) return;
+      if (!result.available) {
+        setMatrixState("unavailable");
+        setFigures({});
+        return;
+      }
+      const next: Record<string, MatrixEntry> = {};
+      for (const entry of result.entries) next[entry.id] = entry;
+      setFigures(next);
+      setMatrixState("done");
+    }).catch(()=>{if(!cancelled)setMatrixState("unavailable")});
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, origin, visible]);
+
+  // Escape closes; focus starts on Close and goes back to where it came from.
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    closeButton.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      previous?.focus?.({preventScroll:true});
+    };
+    // Runs once per mount: the handlers only call the props they were given.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const chosen = places.find((place) => place.key === chosenId) ?? null;
+
+  const pick = (place: Place) => {
+    setChosenId(place.key);
+    onRoute({ id: place.key, name: place.name, address: "", lon: place.lon, lat: place.lat }, mode);
+  };
+
+  // The map's route, when it is for a place in this list, names what the reader last chose.
+  const shownRoute = chosen && route?.mode===mode ? route : null;
+  const [work,setWork]=useState("");
+  const directions=(destination:string)=>"https://www.google.com/maps/dir/?"+new URLSearchParams({api:"1",origin:origin.lat+","+origin.lon,destination,travelmode:mode});
+
+  return (
+    <div className="nav-scrim" role="presentation">
+      <section className="nav" role="region" aria-labelledby={titleId} ref={panel}>
+        <header className="nav-head">
+          <div>
+            <p className="nav-kicker">Getting around</p>
+            <h2 id={titleId} className="nav-title">
+              From {origin.label || "this home"}
+            </h2>
+          </div>
+          <button ref={closeButton} type="button" className="nav-close" onClick={onClose} aria-label="Close nearby places">
+            Close
+          </button>
+        </header>
+
+        <div className="nav-modes" role="group" aria-label="Travel mode">
+          {TRAVEL_MODES.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={`nav-mode${mode === option.id ? " is-on" : ""}`}
+              aria-pressed={mode === option.id}
+              onClick={() => {
+                if(mode===option.id)return;
+                setMode(option.id);
+                if(chosen)onRoute({id:chosen.key,name:chosen.name,address:"",lon:chosen.lon,lat:chosen.lat},option.id);
+              }}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
+        <form className="commute-form" onSubmit={event=>{
+          event.preventDefault();
+          if(work.trim())window.open(directions(work.trim()),"_blank","noopener,noreferrer");
+        }}>
+          <input value={work} required aria-label="Commute destination" onChange={e=>setWork(e.target.value)} placeholder="Work address or destination" />
+          <button>Google Maps ↗</button>
+        </form>
+        {category==="school"&&<small>Nearby schools by distance. Attendance boundaries may differ.</small>}
+        {chosen && <div className="nav-summary" aria-live="polite">
+          <a className="route-link" target="_blank" rel="noreferrer" href={directions(chosen.lat+","+chosen.lon)}>Google Maps ↗</a>
+          <p className="nav-summary-name">{chosen.name}</p>
+          {shownRoute ? <>
+            <p className="nav-summary-time">{shownRoute.minutes!==null && formatTime(shownRoute.minutes)}
+              <span className="nav-summary-km">{shownRoute.km!==null && " · "+shownRoute.km+" km"}</span></p>
+            <p className="nav-basis is-routed">{shownRoute.provider} · {timeOf(shownRoute.updatedAt)}</p>
+            <button onClick={fitRoute}>Fit route</button>
+          </> : routeState==="loading" ? <p>Finding a route…</p> :
+          <><p>Route unavailable. Open Google Maps for directions.</p><button onClick={()=>pick(chosen)}>Retry</button></>}
+        </div>}
+
+        {places.length === 0 ? (
+          <p className="nav-empty">
+            This neighborhood file lists no places to walk or drive to{nearbyUnavailable ? ` (${nearbyUnavailable})` : ""}. The map still works;
+            the list is empty because the dataset is.
+          </p>
+        ) : (
+          <>
+            <nav className="nav-cats" aria-label="What is nearby">
+              {categories.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`nav-cat${id === category ? " is-on" : ""}`}
+                  aria-pressed={id === category}
+                  onClick={() => {
+                    if(id===category)return;
+                    setFigures({});
+                    setChosenId(null);onRoute(null,mode);setCategory(id);
+                  }}
+                >
+                  {labelFor(id)}
+                  <span className="nav-cat-count">{places.filter((place) => place.category === id).length}</span>
+                </button>
+              ))}
+            </nav>
+
+            {!visible.length && <p>No named {labelFor(category).toLowerCase()} in this dataset. Try another category or enter a destination above.</p>}
+            <ul className="nav-list">
+              {visible.map((place) => {
+                const minutes = chosenId===place.key && shownRoute ? shownRoute.minutes : figures[place.key]?.minutes;
+                const isChosen = chosenId === place.key;
+                return (
+                  <li key={place.key}>
+                    <button
+                      type="button"
+                      className={`nav-place${isChosen ? " is-chosen" : ""}`}
+                      onClick={() => pick(place)}
+                      aria-pressed={isChosen}
+                      title={`${place.name} · ${formatDistance(place.distanceM)} direct`}
+                    >
+                      <span className="nav-place-main">
+                        <span className="nav-place-name">{place.name}</span>
+                        <span className="nav-place-meta">{formatDistance(place.distanceM)} direct</span>
+                      </span>
+                      <span className="nav-place-figure">
+                        <span className="nav-figure">{minutes!=null?formatTime(minutes):matrixState==="loading"?"…":"Route →"}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {nearbyUnavailable && <p className="nav-note">{nearbyUnavailable}</p>}
+            <Credit/>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

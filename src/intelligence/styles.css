@@ -1,0 +1,276 @@
+/*
+ * Ask Snappy. Scoped to `.ask-` so nothing here leaks into the story, the discovery list or the
+ * property panel. Colours are the app's own tokens: dark translucent #111827 and lime #DCF763.
+ */
+
+.ask-pill {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid rgba(220, 247, 99, 0.55);
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.9);
+  color: #dcf763;
+  font-family: var(--font, system-ui, sans-serif);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  transition: background 180ms, border-color 180ms, transform 180ms;
+}
+
+.ask-pill:hover {
+  background: #dcf763;
+  color: #111827;
+  border-color: #dcf763;
+  transform: translateY(-1px);
+}
+
+.ask-pill:focus-visible {
+  outline: 2px solid #dcf763;
+  outline-offset: 3px;
+}
+
+.ask-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ask-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  background: rgba(4, 8, 16, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+.ask-sheet {
+  width: min(520px, 100%);
+  max-height: min(80vh, 620px);
+  overflow-y: auto;
+  padding: 18px 18px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  background: rgba(17, 24, 39, 0.97);
+  color: #fff;
+  font-family: var(--font, system-ui, sans-serif);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.ask-title {
+  margin: 0;
+  font-family: var(--display, var(--font, system-ui, sans-serif));
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #dcf763;
+}
+
+.ask-close {
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ask-close:hover {
+  border-color: #dcf763;
+  color: #dcf763;
+}
+
+.ask-close:focus-visible,
+.ask-send:focus-visible,
+.ask-example:focus-visible {
+  outline: 2px solid #dcf763;
+  outline-offset: 2px;
+}
+
+.ask-form {
+  display: block;
+}
+
+.ask-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.ask-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ask-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+}
+
+.ask-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.ask-input:focus {
+  outline: none;
+  border-color: #dcf763;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.ask-input:disabled {
+  opacity: 0.7;
+}
+
+.ask-send {
+  flex: 0 0 auto;
+  padding: 11px 16px;
+  border: 1px solid #dcf763;
+  border-radius: 12px;
+  background: #dcf763;
+  color: #111827;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ask-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ask-cancel {
+  background: transparent;
+  color: #dcf763;
+}
+
+.ask-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-example {
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.86);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 160ms, color 160ms;
+}
+
+.ask-example:hover:not(:disabled) {
+  border-color: #dcf763;
+  color: #dcf763;
+}
+
+.ask-example:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ask-note {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.ask-live {
+  min-height: 20px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.ask-working {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.ask-error {
+  color: #fb7185;
+}
+
+/* ---------------------------------------------------------------- phone */
+
+@media (max-width: 520px) {
+  .ask-pill {
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 9px 14px;
+    font-size: 13px;
+  }
+
+  .ask-scrim {
+    padding: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .ask-sheet {
+    width: 100%;
+    max-height: 88vh;
+    padding: 16px 14px 14px;
+    border-radius: 18px 18px 0 0;
+    border-bottom: none;
+  }
+
+  .ask-row {
+    flex-wrap: wrap;
+  }
+
+  .ask-send {
+    flex: 1 1 100%;
+  }
+}
+
+/* ---------------------------------------------------------------- reduced motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-pill,
+  .ask-example {
+    transition: none;
+  }
+
+  .ask-pill:hover {
+    transform: none;
+  }
+}

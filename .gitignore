@@ -1,0 +1,12 @@
+node_modules
+dist
+scripts/cache
+.env
+.env.local
+exports
+__pycache__
+test-results
+playwright-report
+tests/e2e/report
+.qa/out
+_probe*.mjs
