@@ -60,11 +60,13 @@ export type PropertyPanelProps = {
   onClose: () => void;
   previousLabel: string | null;
   onPrevious: () => void;
-  onNext: () => void;
+  /** Absent when the home came from an address search, so the panel offers no "Next home". */
+  onNext?: () => void;
   orbiting: boolean;
   onOrbit: () => void;
   onStreetView: () => void;
   onNearby: (category: NearbyCategoryId) => void;
+  onNearbySearch: (query: string) => void;
   onRoute: (place: RouteTarget | null) => void;
   route: RouteSummary | null;
   onSelectHome: (home: PropertyRecord) => void;
@@ -98,6 +100,7 @@ export type NavigationProps = {
   routeState?: "idle"|"loading"|"failed";
   fitRoute?:()=>void;
   initialCategory?: NearbyCategoryId;
+  initialQuery?: string;
   origin: { lon: number; lat: number; label: string };
   /** POIs already in the dataset, offered before any provider call. */
   localPlaces: Array<{ name: string; lon: number; lat: number; category: string }>;

@@ -209,7 +209,10 @@ type GoogleRoutesClasses = {
 };
 
 type GooglePlacesClasses = {
-  Place: { searchNearby: (request: Record<string, unknown>) => Promise<{ places: Array<Record<string, unknown>> }> };
+  Place: {
+    searchNearby: (request: Record<string, unknown>) => Promise<{ places: Array<Record<string, unknown>> }>;
+    searchByText: (request: Record<string, unknown>) => Promise<{ places: Array<Record<string, unknown>> }>;
+  };
 };
 
 type GoogleMaps = { importLibrary: (name: string) => Promise<Record<string, unknown>> };
@@ -315,6 +318,30 @@ function num(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** Normalize the two LatLng shapes returned by Maps JS into the app's plain place records. */
+function normalizePlaces(rows: Array<Record<string, unknown>>): NearbyPlace[] {
+  const places: NearbyPlace[] = [];
+  for (const raw of rows) {
+    const location = raw.location as { lat?: unknown; lng?: unknown } | undefined;
+    const rawLat = typeof location?.lat === "function" ? (location.lat as () => unknown)() : location?.lat;
+    const rawLon = typeof location?.lng === "function" ? (location.lng as () => unknown)() : location?.lng;
+    const lat = num(rawLat);
+    const lon = num(rawLon);
+    const id = typeof raw.id === "string" ? raw.id : "";
+    const name = typeof raw.displayName === "string" ? raw.displayName : "";
+    if (lat === null || lon === null || id === "" || name === "") continue;
+    places.push({
+      id,
+      name,
+      address: typeof raw.formattedAddress === "string" ? raw.formattedAddress : null,
+      lat,
+      lon,
+      type: typeof raw.primaryType === "string" ? raw.primaryType : null,
+    });
+  }
+  return places;
+}
+
 /* ------------------------------------------------------------------ public API */
 
 /** Why a provider is not there, in one sentence the panel can print. */
@@ -358,28 +385,28 @@ export async function searchNearby(
   const result = await withTimeout(lib.Place.searchNearby(request), GOOGLE_TIMEOUT_MS);
   if (!result) return { available: false, reason: "Google Places did not answer in time." };
 
-  const places: NearbyPlace[] = [];
-  for (const raw of result.places ?? []) {
-    const location = raw.location as { lat?: unknown; lng?: unknown } | undefined;
-    // Maps JS exposes Place.location as a LatLng (lat()/lng()), while test doubles and some API
-    // versions expose a literal. Accept both shapes so a valid Places response is not emptied.
-    const rawLat = typeof location?.lat === "function" ? (location.lat as () => unknown)() : location?.lat;
-    const rawLon = typeof location?.lng === "function" ? (location.lng as () => unknown)() : location?.lng;
-    const lat = num(rawLat);
-    const lon = num(rawLon);
-    const id = typeof raw.id === "string" ? raw.id : "";
-    const name = typeof raw.displayName === "string" ? raw.displayName : "";
-    if (lat === null || lon === null || id === "" || name === "") continue;
-    places.push({
-      id,
-      name,
-      address: typeof raw.formattedAddress === "string" ? raw.formattedAddress : null,
-      lat,
-      lon,
-      type: typeof raw.primaryType === "string" ? raw.primaryType : null,
-    });
-  }
+  const places = normalizePlaces(result.places ?? []);
   return remember(key, { available: true as const, places, source: "google-browser" as const });
+}
+
+/** Find a named place or address, biased around the selected home but not restricted to its block. */
+export async function searchPlaces(textQuery: string, origin: { lon: number; lat: number }, max = 12): Promise<NearbyResult> {
+  const query = textQuery.replace(/\s+/g, " ").trim();
+  if (query.length < 2) return { available: true, places: [], source: "google-browser" };
+  if (!googleAvailable) return { available: false, reason: "Destination search needs a Google Maps key in this build." };
+  const key = keyOf({ kind: "place-text", query: query.toLowerCase(), origin, max });
+  const hit = cached<NearbyResult>(key);
+  if (hit) return hit;
+  const lib = await googlePlaces();
+  if (!lib?.Place.searchByText) return { available: false, reason: "Google destination search could not be loaded." };
+  const result = await withTimeout(lib.Place.searchByText({
+    textQuery: query,
+    fields: ["displayName", "location", "formattedAddress", "id", "primaryType"],
+    locationBias: { center: latLng(origin), radius: 50_000 },
+    maxResultCount: Math.min(Math.max(max, 1), 20),
+  }), GOOGLE_TIMEOUT_MS);
+  if (!result) return { available: false, reason: "Google destination search did not answer in time." };
+  return remember(key, { available: true as const, places: normalizePlaces(result.places ?? []), source: "google-browser" as const });
 }
 
 /**

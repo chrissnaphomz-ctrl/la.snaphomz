@@ -240,6 +240,7 @@ export function App() {
   dataRef.current = data;
   const [askOpen, setAskOpen] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState<NearbyCategoryId | null>(null);
+  const [nearbyQuery, setNearbyQuery] = useState("");
   const [route, setRoute] = useState<RouteSummary | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const [searchedHome, setSearchedHome] = useState<PropertyRecord | null>(null);
@@ -1179,6 +1180,7 @@ export function App() {
         showNearby: (category, minutes, mode) => {
           void minutes;
           void mode;
+          setNearbyQuery("");
           setNearbyOpen(category as NearbyCategoryId);
         },
         calculateRoute: () => undefined,
@@ -1224,11 +1226,27 @@ export function App() {
   const homeIndex = selectedHome ? offered.findIndex((h) => h.id === selectedHome.id) : -1;
   const previousHome = homeIndex > 0 ? offered[homeIndex - 1] : null;
   const nextHome = homeIndex >= 0 && homeIndex < offered.length - 1 ? offered[homeIndex + 1] : null;
+  // A home opened from the address search is the reader's one destination, not a row in the list:
+  // the panel shows no "Next home" for it.
+  const searched = selectedHome !== null && searchedHome !== null && selectedHome.id === searchedHome.id;
 
   const onNearby = useCallback(
     (category: NearbyCategoryId) => {
       setRoute(null);routeVersion.current++;routeRequest.current?.abort();setRouteState("idle");
+      setNearbyQuery("");
       setNearbyOpen(category);
+      dispatch({ type: "route-open", camera: camera.read() });
+    },
+    [dispatch, camera],
+  );
+
+  const onNearbySearch = useCallback(
+    (query: string) => {
+      const clean = query.replace(/\s+/g, " ").trim();
+      if (!clean) return;
+      setRoute(null);routeVersion.current++;routeRequest.current?.abort();setRouteState("idle");
+      setNearbyQuery(clean);
+      setNearbyOpen("grocery");
       dispatch({ type: "route-open", camera: camera.read() });
     },
     [dispatch, camera],
@@ -1241,6 +1259,7 @@ export function App() {
     setRouteState("idle");
     setRoute(null);
     setNearbyOpen(null);
+    setNearbyQuery("");
     return ()=>{routeVersion.current++;routeRequest.current?.abort()};
   },[selectedHome?.id,data?.slug]);
 
@@ -1393,11 +1412,6 @@ export function App() {
             <h1><em>{data.name}</em></h1>
             <AddressSearch onPick={openAddressCandidate} />
             <p className="area-caption">Dashed line · approximate sales area, not city limits</p>
-            <button className="area-homes" onClick={()=>exploreAvailable?enterExplore():goToChapter(1)}>
-              {active.length > 0
-                ? `Explore ${active.length.toLocaleString()} homes for sale · all live markers shown →`
-                : "Explore this area in 3D →"}
-            </button>
             <div className="listing-status-key" aria-label="Listing marker key">
               <span className="is-sale"><i aria-hidden="true" />Yellow · for sale now</span>
               <span className="is-sold"><i aria-hidden="true" />Orange · sold</span>
@@ -1519,8 +1533,9 @@ export function App() {
       {/* Places near this home, their travel times and the way to route to one of them. */}
       {nearbyOpen && selectedHome && (
         <NavigationPanel
-          key={selectedHome.id+nearbyOpen}
+          key={`${selectedHome.id}:${nearbyOpen}:${nearbyQuery}`}
           initialCategory={nearbyOpen}
+          initialQuery={nearbyQuery || undefined}
           origin={navOrigin}
           localPlaces={localPlaces}
           route={route}
@@ -1530,6 +1545,7 @@ export function App() {
           onClose={() => {
             onRoute(null);
             setNearbyOpen(null);
+            setNearbyQuery("");
             if (snapshot.mode === "route") dispatch({ type: "route-close", camera: camera.read() });
           }}
           nearbyUnavailable={data?.pois ? null : "This neighborhood file carries no places yet"}
@@ -1547,11 +1563,12 @@ export function App() {
           onClose={closeHome}
           previousLabel={previousHome ? `Previous home` : null}
           onPrevious={() => previousHome && openHome(previousHome)}
-          onNext={() => nextHome && openHome(nextHome)}
+          onNext={searched ? undefined : () => nextHome && openHome(nextHome)}
           orbiting={orbit.active}
           onOrbit={() => orbit.active ? orbit.stop() : exploreAvailable ? setView("mesh") : orbit.start()}
           onStreetView={() => {orbit.stop();setView("street")}}
           onNearby={onNearby}
+          onNearbySearch={onNearbySearch}
           onRoute={onRoute}
           route={route}
           routeState={routeState}

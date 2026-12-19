@@ -419,6 +419,7 @@ export function PropertyPanel(props: PropertyPanelProps) {
     onOrbit,
     onStreetView,
     onNearby,
+    onNearbySearch,
     onRoute,
     route,routeState,fitRoute,
     onSelectHome,
@@ -433,6 +434,7 @@ export function PropertyPanel(props: PropertyPanelProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const [nearbyOpen, setNearbyOpen] = useState(true);
+  const [placeQuery, setPlaceQuery] = useState("");
   const [routeOpen, setRouteOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("overview");
   const drag = useRef<{ startY: number; from: PropertyPanelProps["sheet"] } | null>(null);
@@ -708,7 +710,24 @@ export function PropertyPanel(props: PropertyPanelProps) {
 
         {nearbyOpen && (
           <div className="prop-nearby-menu" role="group" aria-label="Nearby places">
-            <p className="prop-note">Travel from this home · choose a destination type</p>
+            <p className="prop-note">Travel from this home · search for a place or choose a type</p>
+            <form className="prop-place-search" onSubmit={(event) => {
+              event.preventDefault();
+              const query = placeQuery.trim();
+              if (!query) return;
+              onNearbySearch(query);
+              setNearbyOpen(false);
+            }}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+              <input
+                value={placeQuery}
+                onChange={(event) => setPlaceQuery(event.target.value)}
+                aria-label="Search for a destination"
+                placeholder="Search a place or address"
+                autoComplete="off"
+              />
+              <button type="submit" disabled={!placeQuery.trim()}>Find</button>
+            </form>
             <div className="prop-nearby-chips">
               {NEARBY_ORDER.map((category) => (
                 <button
@@ -784,9 +803,11 @@ export function PropertyPanel(props: PropertyPanelProps) {
           <span aria-hidden="true">←</span>
           <span className="prop-nav-text">{previousLabel ?? "Previous home"}</span>
         </button>
-        <button type="button" className="prop-nav-btn" onClick={onNext}>
-          <span className="prop-nav-text">Next home</span> <span aria-hidden="true">→</span>
-        </button>
+        {onNext && (
+          <button type="button" className="prop-nav-btn" onClick={onNext}>
+            <span className="prop-nav-text">Next home</span> <span aria-hidden="true">→</span>
+          </button>
+        )}
       </div>
     </aside>
   );

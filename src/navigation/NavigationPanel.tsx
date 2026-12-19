@@ -1,7 +1,7 @@
 import {Credit} from "./Credit";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { NavigationProps, RouteTarget } from "../features/contracts";
-import { searchNearby, TRAVEL_MODES, routeMatrix, type MatrixEntry, type NearbyPlace, type TravelMode } from "./service";
+import { searchNearby, searchPlaces, TRAVEL_MODES, routeMatrix, type MatrixEntry, type NearbyPlace, type TravelMode } from "./service";
 import "./styles.css";
 
 const CATEGORY_ORDER = ["grocery", "cafe", "restaurant", "park", "beach", "rail", "school"] as const;
@@ -67,7 +67,7 @@ function timeOf(iso: string | null | undefined): string {
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-export function NavigationPanel({ initialCategory, origin, localPlaces, route, routeState,fitRoute, onRoute, onClose, nearbyUnavailable }: NavigationProps) {
+export function NavigationPanel({ initialCategory, initialQuery, origin, localPlaces, route, routeState,fitRoute, onRoute, onClose, nearbyUnavailable }: NavigationProps) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -79,6 +79,41 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
   const [fresh, setFresh] = useState<Record<string, NearbyPlace[]>>({});
   const [placesState, setPlacesState] = useState<"idle" | "loading" | "done" | "unavailable">("idle");
   const [placesReason, setPlacesReason] = useState<string | null>(null);
+  const [work,setWork]=useState(initialQuery ?? "");
+  const [activeQuery, setActiveQuery] = useState<string | null>(initialQuery?.trim() || null);
+  const [textPlaces, setTextPlaces] = useState<NearbyPlace[]>([]);
+  const [searchState, setSearchState] = useState<"idle" | "loading" | "done" | "unavailable">(initialQuery ? "loading" : "idle");
+  const [searchReason, setSearchReason] = useState<string | null>(null);
+  const searchVersion = useRef(0);
+
+  const runPlaceSearch = useCallback((raw: string) => {
+    const query = raw.replace(/\s+/g, " ").trim();
+    if (!query) return;
+    const version = ++searchVersion.current;
+    setActiveQuery(query);
+    setTextPlaces([]);
+    setSearchReason(null);
+    setSearchState("loading");
+    void searchPlaces(query, origin, 12).then((result) => {
+      if (version !== searchVersion.current) return;
+      if (!result.available) {
+        setSearchState("unavailable");
+        setSearchReason(result.reason);
+        return;
+      }
+      setTextPlaces(result.places);
+      setSearchState("done");
+    }).catch(() => {
+      if (version === searchVersion.current) {
+        setSearchState("unavailable");
+        setSearchReason("Destination search could not be loaded.");
+      }
+    });
+  }, [origin]);
+
+  useEffect(() => {
+    if (initialQuery?.trim()) runPlaceSearch(initialQuery);
+  }, [initialQuery, runPlaceSearch]);
 
   const places = useMemo<Place[]>(() => {
     const seen = new Set<string>();
@@ -106,6 +141,18 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
     return out.sort((a, b) => a.distanceM - b.distanceM || a.key.localeCompare(b.key));
   }, [localPlaces, origin, fresh, category]);
 
+  const searchedPlaces = useMemo<Place[]>(() => textPlaces
+    .map((place) => ({
+      name: place.name.trim(),
+      lon: place.lon,
+      lat: place.lat,
+      category: "search",
+      key: `search:${place.id}`,
+      distanceM: metres(origin, place),
+    }))
+    .filter((place) => Boolean(place.name))
+    .sort((a, b) => a.distanceM - b.distanceM || a.key.localeCompare(b.key)), [textPlaces, origin]);
+
   /** Categories that actually have places here, in the app's canonical order. */
   const categories = useMemo(() => {
     const present = new Set<string>(CATEGORY_ORDER);
@@ -128,6 +175,7 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
   // Google Places around the actual property for every selected category and merge those results
   // into the distance-sorted list. The service caches repeat requests by origin and category.
   useEffect(() => {
+    if (activeQuery) return;
     let cancelled = false;
     setPlacesState("loading");
     setPlacesReason(null);
@@ -149,9 +197,12 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
     return () => {
       cancelled = true;
     };
-  }, [category, origin]);
+  }, [category, origin, activeQuery]);
 
-  const visible = useMemo(() => places.filter((place) => place.category === category).slice(0, PER_CATEGORY), [places, category]);
+  const visible = useMemo(
+    () => (activeQuery ? searchedPlaces : places.filter((place) => place.category === category)).slice(0, PER_CATEGORY),
+    [activeQuery, searchedPlaces, places, category],
+  );
   useEffect(() => {
     const shown = visible;
     setFigures({});
@@ -196,7 +247,7 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const chosen = places.find((place) => place.key === chosenId) ?? null;
+  const chosen = [...places, ...searchedPlaces].find((place) => place.key === chosenId) ?? null;
 
   const pick = (place: Place) => {
     setChosenId(place.key);
@@ -205,7 +256,6 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
 
   // The map's route, when it is for a place in this list, names what the reader last chose.
   const shownRoute = chosen && route?.mode===mode ? route : null;
-  const [work,setWork]=useState("");
   const directions=(destination:string)=>"https://www.google.com/maps/dir/?"+new URLSearchParams({api:"1",origin:origin.lat+","+origin.lon,destination,travelmode:mode});
 
   return (
@@ -243,12 +293,14 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
 
         <form className="commute-form" onSubmit={event=>{
           event.preventDefault();
-          if(work.trim())window.open(directions(work.trim()),"_blank","noopener,noreferrer");
+          const query=work.trim();
+          if(!query)return;
+          setChosenId(null);setFigures({});onRoute(null,mode);runPlaceSearch(query);
         }}>
-          <input value={work} required aria-label="Commute destination" onChange={e=>setWork(e.target.value)} placeholder="Work address or destination" />
-          <button>Google Maps ↗</button>
+          <input value={work} required aria-label="Search destination" onChange={e=>setWork(e.target.value)} placeholder="Search any place or address" />
+          <button>Find</button>
         </form>
-        {category==="school"&&<small>Nearby schools by distance. Attendance boundaries may differ.</small>}
+        {!activeQuery&&category==="school"&&<small>Nearby schools by distance. Attendance boundaries may differ.</small>}
         {chosen && <div className="nav-summary" aria-live="polite">
           <a className="route-link" target="_blank" rel="noreferrer" href={directions(chosen.lat+","+chosen.lon)}>Google Maps ↗</a>
           <p className="nav-summary-name">{chosen.name}</p>
@@ -273,12 +325,12 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
                 <button
                   key={id}
                   type="button"
-                  className={`nav-cat${id === category ? " is-on" : ""}`}
-                  aria-pressed={id === category}
+                  className={`nav-cat${!activeQuery && id === category ? " is-on" : ""}`}
+                  aria-pressed={!activeQuery && id === category}
                   onClick={() => {
-                    if(id===category)return;
+                    if(id===category&&!activeQuery)return;
                     setFigures({});
-                    setChosenId(null);onRoute(null,mode);setCategory(id);
+                    setChosenId(null);onRoute(null,mode);setActiveQuery(null);setTextPlaces([]);setCategory(id);
                   }}
                 >
                   {labelFor(id)}
@@ -287,9 +339,13 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
               ))}
             </nav>
 
-            {placesState === "loading" && <p className="nav-note" role="status">Finding the nearest {labelFor(category).toLowerCase()} from this property…</p>}
-            {!visible.length && placesState !== "loading" && <p>No nearby {labelFor(category).toLowerCase()} were found. Try another category or enter a destination above.</p>}
-            {placesState === "unavailable" && placesReason && <p className="nav-note">{placesReason}</p>}
+            {activeQuery && <p className="nav-search-heading">Results for “{activeQuery}”</p>}
+            {activeQuery && searchState === "loading" && <p className="nav-note" role="status">Finding matching destinations and measuring distance from this home…</p>}
+            {activeQuery && searchState === "done" && !visible.length && <p>No matching destinations were found. Try a more specific name or address.</p>}
+            {activeQuery && searchState === "unavailable" && searchReason && <p className="nav-note">{searchReason}</p>}
+            {!activeQuery && placesState === "loading" && <p className="nav-note" role="status">Finding the nearest {labelFor(category).toLowerCase()} from this property…</p>}
+            {!activeQuery && !visible.length && placesState !== "loading" && <p>No nearby {labelFor(category).toLowerCase()} were found. Try another category or enter a destination above.</p>}
+            {!activeQuery && placesState === "unavailable" && placesReason && <p className="nav-note">{placesReason}</p>}
             <ul className="nav-list">
               {visible.map((place) => {
                 const minutes = chosenId===place.key && shownRoute ? shownRoute.minutes : figures[place.key]?.minutes;

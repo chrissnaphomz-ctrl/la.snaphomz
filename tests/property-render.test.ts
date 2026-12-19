@@ -37,7 +37,7 @@ function props(over: Partial<PropertyPanelProps>): PropertyPanelProps {
     neighborhood: { slug: "venice", name: "Venice", active: [active], sales: [sold, bare] },
     detail: { status: "idle" }, sheet: "half", onSheet: () => {}, onClose: () => {},
     previousLabel: null, onPrevious: () => {}, onNext: () => {},
-    orbiting: false, onOrbit: () => {}, onStreetView: () => {}, onNearby: () => {},
+    orbiting: false, onOrbit: () => {}, onStreetView: () => {}, onNearby: () => {}, onNearbySearch: () => {},
     onRoute: () => {}, route: null, onSelectHome: () => {}, saved: false,
     onSave: () => {}, onShare: () => {}, fullListingUrl: null,
     ...over,
@@ -115,6 +115,13 @@ describe("PropertyPanel", () => {
     expect(html).toContain("1 closed sale");
     expect(html.match(/prop-near-row/g)?.length).toBe(2);
     expect(html).toContain("1 for sale");
+  });
+
+  it("offers a custom destination search beside the nearby categories", () => {
+    const html = renderToString(h(PropertyPanel, props({})));
+    expect(html).toContain('aria-label="Search for a destination"');
+    expect(html).toContain('placeholder="Search a place or address"');
+    expect(html).toContain(">Find</button>");
   });
 
   it("falls back to closed sales as places to fly when the feed has no active listings", () => {

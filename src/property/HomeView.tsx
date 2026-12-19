@@ -113,7 +113,7 @@ export function HomeView({home,route,street,close,switchView,onUnavailable}:{hom
       {status==="fallback"&&(street?<iframe title="Nearby Street View" allowFullScreen src={`https://www.google.com/maps/embed?origin=mfe&pb=!6m7!1m6!2m2!1d${lat}!2d${lng}!3f${heading}!4f-0!5f1`}/>:
         <p>{googleAvailable?"3D imagery could not load.":"In-app 3D needs VITE_GOOGLE_MAPS_KEY."} <a href={link} target="_blank" rel="noreferrer">Open this home in Google Earth ↗</a></p>)}
     </main>
-    <footer>{street?<><small>Nearby panorama · coverage varies</small>{["North","East","South","West"].map((dir,i)=><button key={dir} onClick={()=>{setHeading(i*90);pano.current?.setPov({heading:i*90,pitch:0})}}>{dir}</button>)}</>:status==="ready"&&<>
+    <footer>{street?<><small>Nearby panorama · coverage varies</small></>:status==="ready"&&<>
       <small>Yellow shading marks the LA County assessor parcel when available.</small>
       <button onClick={()=>{
         const m=mesh.current;if(!m)return;

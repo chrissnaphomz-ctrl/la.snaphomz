@@ -1801,13 +1801,12 @@ html.exploring .labels {
 
 /* Map-first tour */
 .hero h1 {font-size:clamp(34px,4vw,62px);margin-bottom:8px}
-.area-caption,.area-homes,.area-control,.home-tag,.destination-tag {
+.area-caption,.area-control,.home-tag,.destination-tag {
   color:white;background:#0c192df5;border:1px solid #ffffff30;
   padding:10px 14px;border-radius:12px;font:600 14px/1.35 "Instrument Sans",sans-serif;
   box-shadow:0 6px 22px #0003
 }
 .area-caption {margin:0 0 8px;border-left:4px solid #dcf763}
-.area-homes {background:#dcf763;color:#101926;cursor:pointer;margin:0 0 12px}
 .listing-status-key{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:7px 9px;border:1px solid #ffffff30;border-radius:10px;background:#0c192def;box-shadow:0 6px 22px #0003;font:800 11px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;pointer-events:none!important}
 .listing-status-key span{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border-radius:7px}
 .listing-status-key i{display:inline-block;width:12px;height:12px;border-radius:3px;box-shadow:0 0 0 1px #111827}
