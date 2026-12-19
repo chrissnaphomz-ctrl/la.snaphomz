@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { money } from "../lib/format";
 import { PRICE_BANDS as BANDS } from "../lib/priceBands";
+import { HEAT_HIGH, HEAT_LOW, HEAT_MID } from "../explore/priceGrid3d";
 import type { Neighborhood } from "../types";
 
 /** Monthly bars: real counts from `market.monthly`, one bar per month. */
@@ -52,6 +53,41 @@ function PriceBands({ data }: { data: Neighborhood }) {
           </li>
         ))}
       </ul>
+    </figure>
+  );
+}
+
+/**
+ * The key to the coloured ground shading. The ramp colours are the ones `priceGrid3d` actually
+ * paints with, so the swatches can never drift from the map; the dollar cut-offs are the ramp's own
+ * ends applied to this area's median, and every row carries a word as well as a colour.
+ */
+function HeatLegend({ median }: { median: number | null }) {
+  const usable = median != null && Number.isFinite(median) && median > 0 ? median : null;
+  const keys = [
+    { colour: HEAT_LOW, label: "Below the median", note: usable ? `under ${money(usable * 0.7)}` : "cheapest sales" },
+    { colour: HEAT_MID, label: "Around the median", note: usable ? `near ${money(usable)}` : "typical sales" },
+    { colour: HEAT_HIGH, label: "Above the median", note: usable ? `${money(usable * 1.45)} and up` : "priciest sales" },
+  ];
+  return (
+    <figure className="dp-chart dp-heat">
+      <figcaption>
+        <strong>Ground colours</strong>
+        <span>closed-sale price</span>
+      </figcaption>
+      <div className="dp-heat-bar" aria-hidden="true" style={{ background: `linear-gradient(90deg, ${HEAT_LOW}, ${HEAT_MID}, ${HEAT_HIGH})` }} />
+      <ul className="dp-heat-keys">
+        {keys.map((key) => (
+          <li key={key.label}>
+            <span className="dp-heat-dot" style={{ background: key.colour }} aria-hidden="true" />
+            <span className="dp-heat-label">{key.label}</span>
+            <span className="dp-heat-note">{key.note}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="dp-heat-foot">
+        Each patch is the median price homes actually <em>sold</em> for in a roughly 500 m block, compared with the area median{usable ? ` of ${money(usable)}` : ""}. It is not what homes are asking today, and the yellow and orange price tags on the map mark for-sale and sold listings instead.
+      </p>
     </figure>
   );
 }
@@ -148,35 +184,54 @@ function CommutePie({ data }: { data: Neighborhood }) {
   );
 }
 
-/** Line: the FHFA house price index for the neighborhood's ZIP codes, one point per year. */
+/**
+ * Line: the FHFA house price index for the neighborhood's ZIP codes, one point per year.
+ *
+ * The value axis is deliberately named rather than ticked: an index is a relative figure (the FHFA
+ * series is scaled so a base period equals 100), so a dollar sign here would be wrong. The name,
+ * the unit and the base are stated in `figcaption` and `axis-left` instead of guessed at.
+ */
 function PriceIndexLine({ data }: { data: Neighborhood }) {
   const series = data.market.trend?.series ?? [];
   if (series.length < 2) return null;
   const width = 300;
   const height = 110;
+  const padLeft = 44;
+  const padBottom = 16;
   const values = series.map((p) => p.index);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const x = (i: number) => (i / (series.length - 1)) * width;
-  const y = (v: number) => height - 10 - ((v - min) / Math.max(1e-9, max - min)) * (height - 24);
+  const plotWidth = width - padLeft;
+  const x = (i: number) => padLeft + (i / (series.length - 1)) * plotWidth;
+  const y = (v: number) => height - padBottom - ((v - min) / Math.max(1e-9, max - min)) * (height - padBottom - 12);
   const line = series.map((p, i) => `${x(i).toFixed(1)},${y(p.index).toFixed(1)}`).join(" ");
   const trend = data.market.trend;
+  const first = series[0];
+  const last = series[series.length - 1];
   return (
     <figure className="dp-chart">
       <figcaption>
         <strong>House price index</strong>
         <span>{trend?.label} · FHFA</span>
       </figcaption>
-      <svg viewBox={`0 0 ${width} ${height}`} className="dp-line" role="img" aria-label={`House price index ${series[0].year} to ${series[series.length - 1].year}`}>
-        <polyline points={line} fill="none" stroke="#dcf763" strokeWidth="2.5" strokeLinejoin="round" />
-        {series.map((p, i) => (
-          <circle key={p.year} cx={x(i)} cy={y(p.index)} r="2.5" fill="#dcf763">
-            <title>{`${p.year}: ${p.index.toFixed(0)}`}</title>
-          </circle>
-        ))}
-        <text x="0" y={height - 1} className="dp-axis">{series[0].year}</text>
-        <text x={width} y={height - 1} textAnchor="end" className="dp-axis">{series[series.length - 1].year}</text>
-      </svg>
+      <div className="dp-line-row">
+        <span className="dp-axis-y">Index</span>
+        <svg viewBox={`0 0 ${width} ${height}`} className="dp-line" role="img" aria-label={`House price index ${first.year} to ${last.year}, from ${Math.round(first.index)} to ${Math.round(last.index)}`}>
+          <line x1={padLeft} y1={y(max)} x2={width} y2={y(max)} className="dp-grid" />
+          <line x1={padLeft} y1={y(min)} x2={width} y2={y(min)} className="dp-grid" />
+          <polyline points={line} fill="none" stroke="#dcf763" strokeWidth="2.5" strokeLinejoin="round" />
+          {series.map((p, i) => (
+            <circle key={p.year} cx={x(i)} cy={y(p.index)} r="2.5" fill="#dcf763">
+              <title>{`${p.year}: index ${p.index.toFixed(0)}`}</title>
+            </circle>
+          ))}
+          <text x={padLeft - 6} y={y(max) + 3} textAnchor="end" className="dp-axis">{Math.round(max)}</text>
+          <text x={padLeft - 6} y={y(min) + 3} textAnchor="end" className="dp-axis">{Math.round(min)}</text>
+          <text x={padLeft} y={height - 3} className="dp-axis">{first.year}</text>
+          <text x={width} y={height - 3} textAnchor="end" className="dp-axis">{last.year}</text>
+        </svg>
+      </div>
+      <p className="dp-line-axis-note">Across · year. Up · FHFA index (not dollars), {Math.round(first.index)} in {first.year} to {Math.round(last.index)} in {last.year}.</p>
       <div className="dp-line-note">
         {trend?.change5y != null && <span>{`+${(trend.change5y * 100).toFixed(0)}% in five years`}</span>}
         {trend?.change10y != null && <span>{`+${(trend.change10y * 100).toFixed(0)}% in ten years`}</span>}
@@ -273,6 +328,7 @@ export function DataPanel({ data, headline, stats, question, chapterId }: {
           {question && <p className="dp-question">{question}</p>}
           <h3 className="dp-headline">{headline}</h3>
           <p className="dp-explain">{explain}</p>
+          {chapterId === "trend" && <HeatLegend median={data.market.all.medianPrice} />}
           <MonthlyBars data={data} />
           <PriceBands data={data} />
           <KindSplit data={data} />

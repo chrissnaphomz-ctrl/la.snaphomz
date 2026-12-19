@@ -361,8 +361,12 @@ export async function searchNearby(
   const places: NearbyPlace[] = [];
   for (const raw of result.places ?? []) {
     const location = raw.location as { lat?: unknown; lng?: unknown } | undefined;
-    const lat = num(location?.lat);
-    const lon = num(location?.lng);
+    // Maps JS exposes Place.location as a LatLng (lat()/lng()), while test doubles and some API
+    // versions expose a literal. Accept both shapes so a valid Places response is not emptied.
+    const rawLat = typeof location?.lat === "function" ? (location.lat as () => unknown)() : location?.lat;
+    const rawLon = typeof location?.lng === "function" ? (location.lng as () => unknown)() : location?.lng;
+    const lat = num(rawLat);
+    const lon = num(rawLon);
     const id = typeof raw.id === "string" ? raw.id : "";
     const name = typeof raw.displayName === "string" ? raw.displayName : "";
     if (lat === null || lon === null || id === "" || name === "") continue;

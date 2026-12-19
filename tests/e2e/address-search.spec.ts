@@ -40,7 +40,7 @@ async function expectHomeAndCloseUp(page: Page) {
   // MapLibre when that optional provider is unavailable. A fact panel over an unchanged area view
   // is not a successful address pick.
   await expect.poll(async () => page.evaluate(() => {
-    const marker = document.querySelector('[data-listing-id="9000001"][data-focused="true"]');
+    const marker = document.querySelector('[data-listing-id="9000001"][data-focused="true"][data-property-pin="true"]');
     const camera = document.documentElement.dataset.camera?.split(",").map(Number) ?? [];
     const mapClose = camera.length >= 3 && Math.abs(camera[0] - -118.251111) < 0.002 && Math.abs(camera[1] - 34.171111) < 0.002 && camera[2] >= 17.5;
     return Boolean(marker) || mapClose;
@@ -65,6 +65,11 @@ test("landing-page address search enters the matching area and zooms to the home
 
   await page.goto("/#/");
   await chooseAddress(page);
+  const journey = page.locator(".address-journey");
+  await expect(journey).toBeVisible();
+  await expect(journey).toContainText("9999 Test View Dr");
+  // Address selection enters the destination area immediately; the slow movement happens in 3D.
   await expect(page).toHaveURL(/#\/glendale$/);
+  await expect(journey).toContainText("Moving slowly down to the home");
   await expectHomeAndCloseUp(page);
 });

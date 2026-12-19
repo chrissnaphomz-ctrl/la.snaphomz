@@ -1,7 +1,7 @@
 import {Credit} from "./Credit";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { NavigationProps, RouteTarget } from "../features/contracts";
-import { TRAVEL_MODES, routeMatrix, type MatrixEntry, type TravelMode } from "./service";
+import { searchNearby, TRAVEL_MODES, routeMatrix, type MatrixEntry, type NearbyPlace, type TravelMode } from "./service";
 import "./styles.css";
 
 const CATEGORY_ORDER = ["grocery", "cafe", "restaurant", "park", "beach", "rail", "school"] as const;
@@ -27,6 +27,8 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 /** Above this the list stops being a comparison: nobody weighs 275 restaurants by travel time. */
 const PER_CATEGORY = 8;
+/** Dataset POIs further away than this are not local to the selected property. */
+const MAX_LOCAL_DISTANCE_M = 25_000;
 
 type Place = { name: string; lon: number; lat: number; category: string; key: string; distanceM: number };
 
@@ -73,11 +75,19 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [figures, setFigures] = useState<Record<string, MatrixEntry>>({});
   const [matrixState, setMatrixState] = useState<"idle" | "loading" | "done" | "unavailable">("idle");
+  const [category, setCategory] = useState<string>(initialCategory ?? "grocery");
+  const [fresh, setFresh] = useState<Record<string, NearbyPlace[]>>({});
+  const [placesState, setPlacesState] = useState<"idle" | "loading" | "done" | "unavailable">("idle");
+  const [placesReason, setPlacesReason] = useState<string | null>(null);
 
   const places = useMemo<Place[]>(() => {
     const seen = new Set<string>();
     const out: Place[] = [];
-    for (const place of localPlaces) {
+    const inputs = [
+      ...localPlaces,
+      ...(fresh[category] ?? []).map((place) => ({ name: place.name, lon: place.lon, lat: place.lat, category })),
+    ];
+    for (const place of inputs) {
       // Some points in the neighborhood files carry a coordinate and no name at all. A blank row
       // cannot be identified, compared or routed to, and inventing a label would be making up
       // geography, so those points are simply left out of the list.
@@ -86,22 +96,25 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
       const key = `${name.slice(0,34)}|${Math.round(place.lat * 1e5)}|${Math.round(place.lon * 1e5)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ ...place, name, key, distanceM: metres(origin, place) });
+      const distanceM = metres(origin, place);
+      // A searched MLS home can be anywhere in the country while `localPlaces` belongs to the LA
+      // neighborhood currently loaded behind it. Never describe those stale POIs as nearby.
+      if (distanceM > MAX_LOCAL_DISTANCE_M) continue;
+      out.push({ ...place, name, key, distanceM });
     }
     // A stable tiebreak on the key keeps React keys and reads in the same order every time.
     return out.sort((a, b) => a.distanceM - b.distanceM || a.key.localeCompare(b.key));
-  }, [localPlaces, origin]);
+  }, [localPlaces, origin, fresh, category]);
 
   /** Categories that actually have places here, in the app's canonical order. */
   const categories = useMemo(() => {
-    const present = new Set(places.map((place) => place.category));
+    const present = new Set<string>(CATEGORY_ORDER);
+    for (const place of places) present.add(place.category);
     if(initialCategory)present.add(initialCategory);
     const ordered = CATEGORY_ORDER.filter((id) => present.has(id));
     const rest = [...present].filter((id) => !(CATEGORY_ORDER as readonly string[]).includes(id)).sort();
     return [...ordered, ...rest];
   }, [places,initialCategory]);
-
-  const [category, setCategory] = useState<string>(initialCategory ?? categories[0] ?? "grocery");
 
   // The category the reader was looking at may not exist in another neighborhood's file.
   useEffect(() => {
@@ -110,6 +123,33 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
       setFigures({});
     }
   }, [categories, category]);
+
+  // Dataset POIs are useful immediately, but an MLS address can be outside that dataset. Ask
+  // Google Places around the actual property for every selected category and merge those results
+  // into the distance-sorted list. The service caches repeat requests by origin and category.
+  useEffect(() => {
+    let cancelled = false;
+    setPlacesState("loading");
+    setPlacesReason(null);
+    void searchNearby({ category, radiusM: 5_000, max: 20 }, origin).then((result) => {
+      if (cancelled) return;
+      if (!result.available) {
+        setPlacesState("unavailable");
+        setPlacesReason(result.reason);
+        return;
+      }
+      setFresh((current) => ({ ...current, [category]: result.places }));
+      setPlacesState("done");
+    }).catch(() => {
+      if (!cancelled) {
+        setPlacesState("unavailable");
+        setPlacesReason("Nearby places could not be loaded.");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [category, origin]);
 
   const visible = useMemo(() => places.filter((place) => place.category === category).slice(0, PER_CATEGORY), [places, category]);
   useEffect(() => {
@@ -221,7 +261,7 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
           <><p>Route unavailable. Open Google Maps for directions.</p><button onClick={()=>pick(chosen)}>Retry</button></>}
         </div>}
 
-        {places.length === 0 ? (
+        {categories.length === 0 ? (
           <p className="nav-empty">
             This neighborhood file lists no places to walk or drive to{nearbyUnavailable ? ` (${nearbyUnavailable})` : ""}. The map still works;
             the list is empty because the dataset is.
@@ -247,7 +287,9 @@ export function NavigationPanel({ initialCategory, origin, localPlaces, route, r
               ))}
             </nav>
 
-            {!visible.length && <p>No named {labelFor(category).toLowerCase()} in this dataset. Try another category or enter a destination above.</p>}
+            {placesState === "loading" && <p className="nav-note" role="status">Finding the nearest {labelFor(category).toLowerCase()} from this property…</p>}
+            {!visible.length && placesState !== "loading" && <p>No nearby {labelFor(category).toLowerCase()} were found. Try another category or enter a destination above.</p>}
+            {placesState === "unavailable" && placesReason && <p className="nav-note">{placesReason}</p>}
             <ul className="nav-list">
               {visible.map((place) => {
                 const minutes = chosenId===place.key && shownRoute ? shownRoute.minutes : figures[place.key]?.minutes;

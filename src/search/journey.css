@@ -1,0 +1,189 @@
+.address-journey {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: end center;
+  padding: 0 24px 42px;
+  pointer-events: auto;
+  opacity: 1;
+  transition: opacity 420ms ease;
+}
+
+.address-journey-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 62% 44%, transparent 0 18%, rgba(6, 12, 21, 0.12) 48%, rgba(6, 12, 21, 0.52) 100%),
+    linear-gradient(to bottom, transparent 42%, rgba(6, 12, 21, 0.38));
+  transition: background 420ms ease, backdrop-filter 420ms ease;
+}
+
+.address-journey.is-loading .address-journey-shade {
+  background: radial-gradient(circle at 55% 42%, transparent 0 30%, rgba(6, 12, 21, .28) 100%);
+  backdrop-filter: none;
+}
+
+.address-journey.is-home .address-journey-shade {
+  background: linear-gradient(to bottom, rgba(6, 12, 21, .08), transparent 42%, rgba(6, 12, 21, .28));
+  backdrop-filter: none;
+}
+
+.address-journey.is-reveal {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.address-journey-card {
+  position: relative;
+  width: min(680px, calc(100vw - 48px));
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  overflow: hidden;
+  padding: 14px 18px 17px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 18px;
+  background: rgba(10, 18, 31, 0.92);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(18px);
+  color: #fff;
+  transform: translateY(0);
+  animation: address-card-in 420ms cubic-bezier(.2, .8, .2, 1) both;
+}
+
+@keyframes address-card-in {
+  from { opacity: 0; transform: translateY(18px) scale(.98); }
+}
+
+.address-journey-pin {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 50% 50% 50% 10px;
+  background: #dcf763;
+  box-shadow: 0 0 0 8px rgba(220, 247, 99, 0.11);
+  transform: rotate(-45deg);
+}
+
+.address-journey-pin::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #0b1220;
+}
+
+.address-journey-pin i {
+  position: absolute;
+  inset: -10px;
+  border: 1px solid rgba(220, 247, 99, 0.42);
+  border-radius: 50%;
+  animation: address-pin-pulse 1.5s ease-out infinite;
+}
+
+@keyframes address-pin-pulse {
+  from { opacity: .8; transform: scale(.55); }
+  to { opacity: 0; transform: scale(1.25); }
+}
+
+.address-journey-copy {
+  min-width: 0;
+}
+
+.address-journey-copy small,
+.address-journey-copy strong,
+.address-journey-copy span {
+  display: block;
+}
+
+.address-journey-copy small {
+  margin-bottom: 4px;
+  color: #dcf763;
+  font: 700 10px/1.1 var(--mono);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.address-journey-copy strong {
+  overflow: hidden;
+  font: 700 15px/1.25 var(--font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address-journey-copy span {
+  margin-top: 4px;
+  color: rgba(255, 255, 255, .62);
+  font: 500 12px/1.2 var(--font);
+}
+
+.address-journey-steps {
+  display: flex;
+  gap: 13px;
+}
+
+.address-journey-steps span {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  color: rgba(255, 255, 255, .38);
+  font: 600 9px/1 var(--mono);
+  text-transform: uppercase;
+}
+
+.address-journey-steps i {
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.address-journey-steps .is-done {
+  color: #dcf763;
+}
+
+.address-journey-steps .is-done i {
+  background: currentColor;
+  box-shadow: 0 0 12px rgba(220, 247, 99, .65);
+}
+
+.address-journey-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: rgba(255, 255, 255, .08);
+}
+
+.address-journey-progress i {
+  display: block;
+  width: 34%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #dcf763, #63e7ff, transparent);
+  animation: address-progress 1.35s ease-in-out infinite;
+}
+
+@keyframes address-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+@media (max-width: 720px) {
+  .address-journey { padding: 0 14px 22px; }
+  .address-journey-card {
+    width: 100%;
+    grid-template-columns: 42px minmax(0, 1fr);
+    padding: 13px 14px 16px;
+  }
+  .address-journey-steps { display: none; }
+  .address-journey-pin { width: 36px; height: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .address-journey-card,
+  .address-journey-pin i,
+  .address-journey-progress i { animation: none; }
+}

@@ -28,7 +28,7 @@ import { city } from "../city";
 import "./styles.css";
 
 /** Budget ceilings offered in the filter. They are thresholds, not figures from the data. */
-const BUDGETS = [800_000, 1_000_000, 1_250_000, 1_500_000, 2_000_000, 2_500_000, 3_000_000, 4_000_000, 5_000_000];
+const BUDGETS = [800_000, 1_000_000, 1_250_000, 1_500_000, 2_000_000, 2_500_000, 3_000_000, 4_000_000, 5_000_000, 6_000_000, 7_500_000, 10_000_000];
 
 const HOME_TYPES: Array<{ id: HomeTypeFilter; label: string }> = [
   { id: "any", label: "Any type" },
@@ -106,7 +106,7 @@ function Chooser({ filters, onFilters, onDone, onCancel }: ChooserProps) {
             >
               No limit
             </button>
-            {BUDGETS.filter((value) => value <= 3_000_000).map((value) => (
+            {BUDGETS.map((value) => (
               <button
                 key={value}
                 type="button"

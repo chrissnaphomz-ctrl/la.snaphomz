@@ -157,21 +157,41 @@ const MESH_SLACK_M = 10;
 const FOCUS_RANGE = 240;
 const FOCUS_TILT = 58;
 /**
+ * Address search should still identify the exact property without finishing at roof level. Keep
+ * enough of the surrounding blocks in frame to orient the reader while the selected pin stays clear.
+ */
+const ADDRESS_FOCUS_RANGE = 560;
+/** Start close enough that the address flight reads as a glide, not an extreme aerial dive. */
+const ADDRESS_START_RANGE = 24_000;
+/** A nearby destination lands in a readable district-scale frame, never a roof-level close-up. */
+const DESTINATION_FOCUS_RANGE = 1_600;
+const DESTINATION_FOCUS_MS = 2_200;
+/**
+ * If MapLibre has no elevation for a searched point, its `0` altitude may be hundreds of metres
+ * below Google's mesh. This minimum keeps the camera safely above unknown terrain instead of
+ * letting a close tilted view pass underground into Google's black/gray invalid frame.
+ */
+const UNVERIFIED_GROUND_RANGE = 3_500;
+/**
  * The range the approach settles on before the last pull in. A picked home is approached in two
  * steps — the roofline, then the house — so the reader sees the zoom happen instead of arriving.
  */
 const APPROACH_RANGE = 800;
+/** Keep an address flight above the neighborhood until its final descent to the selected pin. */
+const ADDRESS_APPROACH_RANGE = 4_000;
 /**
  * How long the whole approach runs, ms, and how much of it the first step takes. Long on purpose: a
  * flight a reader can follow says where the camera went, where a short one is a cut.
  */
 const FLY_MS = 3200;
+/** Address search is the deliberate entrance to 3D, so give that approach more room to breathe. */
+const ADDRESS_FLY_MS = 8500;
 const APPROACH_SHARE = 0.58;
 /** A home geocoded onto the street still lights the lot whose edge is within this many metres. */
 const PIN_LOT_REACH = 25;
 
 function chipWidth(text: string, status: Sale3D["status"], selected = false): number {
-  const statusText = selected ? `SELECTED · ${status === "for sale" ? "FOR SALE" : "SOLD"}` : status === "for sale" ? "FOR SALE" : "SOLD";
+  const statusText = selected ? "YOUR PROPERTY" : status === "for sale" ? "FOR SALE" : "SOLD";
   return Math.max(92, CHIP_PAD + Math.max(text.length * CHIP_CHAR, statusText.length * 6.5));
 }
 
@@ -180,7 +200,7 @@ function chipImage(text: string, status: Sale3D["status"], hot: boolean, selecte
   // stays in the shape and the label, so a sold home still looks different from a listing.
   const colour = band;
   const forSale = status === "for sale";
-  const statusText = selected ? `SELECTED · ${forSale ? "FOR SALE" : "SOLD"}` : forSale ? "FOR SALE" : "SOLD";
+  const statusText = selected ? "YOUR PROPERTY" : forSale ? "FOR SALE" : "SOLD";
   if (!hot && !selected) {
     // Both statuses share one dark badge with the price in the status colour, the way the sold
     // markers already read, so the map is calm and the price stays the bright thing on it.
@@ -361,8 +381,8 @@ function tweenCamera(a: GoogleCamera, b: GoogleCamera, k: number): GoogleCamera 
  * than one long move, so the reader sees the camera choose the house it is going to. The roofline is
  * never further out than the camera already is, so a close start does not first zoom out.
  */
-function approachLegs(start: GoogleCamera, end: GoogleCamera): { to: GoogleCamera; share: number }[] {
-  const roof = Math.max(end.range, Math.min(start.range, APPROACH_RANGE));
+function approachLegs(start: GoogleCamera, end: GoogleCamera, approachRange = APPROACH_RANGE): { to: GoogleCamera; share: number }[] {
+  const roof = Math.max(end.range, Math.min(start.range, approachRange));
   return [
     { to: { ...tweenCamera(start, end, APPROACH_SHARE), range: roof }, share: APPROACH_SHARE },
     { to: end, share: 1 - APPROACH_SHARE },
@@ -376,7 +396,7 @@ function approachLegs(start: GoogleCamera, end: GoogleCamera): { to: GoogleCamer
  * arrives in one jump and the roofline stop is never seen. Setting the camera each frame is the only
  * way to make both steps visible. `onLand` marks the end.
  */
-function flyToHome(map3d: Map3D, end: GoogleCamera, alive: () => boolean, onLand: () => void): Flight {
+function flyToHome(map3d: Map3D, end: GoogleCamera, alive: () => boolean, onLand: () => void, durationMs = FLY_MS, approachRange = APPROACH_RANGE): Flight {
   map3d.stopCameraAnimation?.();
   const from = map3d.center;
   if (!from) {
@@ -389,7 +409,7 @@ function flyToHome(map3d: Map3D, end: GoogleCamera, alive: () => boolean, onLand
     tilt: map3d.tilt,
     heading: map3d.heading,
   };
-  const legs = approachLegs(start, end);
+  const legs = approachLegs(start, end, approachRange);
   const began = performance.now();
   let index = 0;
   let legFrom = start;
@@ -399,7 +419,7 @@ function flyToHome(map3d: Map3D, end: GoogleCamera, alive: () => boolean, onLand
   const step = () => {
     if (stopped || !alive()) return;
     const leg = legs[index];
-    const legMs = FLY_MS * leg.share;
+    const legMs = durationMs * leg.share;
     const k = Math.min(1, (performance.now() - began - legStart) / legMs);
     const at = tweenCamera(legFrom, leg.to, easeInOut(k));
     map3d.center = at.center;
@@ -460,6 +480,7 @@ async function pinSales(
   focus?: Focus,
   pickHandler?: () => ((sale: Sale3D) => void) | undefined,
   picksEnabled = true,
+  onFocusSettled?: () => void,
 ): Promise<PinLayer | null> {
   if (sales.length === 0 || !window.google) return null;
   const Marker = lib.Marker3DElement as new (options: Record<string, unknown>) => Marker3D;
@@ -488,6 +509,7 @@ async function pinSales(
     entry.marker.collisionPriority = selected ? 1000 : entry.sale.status === "for sale" ? 2 : 1;
     entry.marker.drawsWhenOccluded = true;
     entry.marker.dataset.focused = selected ? "true" : "false";
+    entry.marker.dataset.propertyPin = selected ? "true" : "false";
   };
   const setFocused = (id: number | null) => {
     const previous = focusedMarkerId;
@@ -520,20 +542,23 @@ async function pinSales(
     marker.dataset.listingId = String(sale.id);
     marker.setAttribute("aria-label", `${sale.status === "for sale" ? "For sale" : "Sold"} ${money(sale.price)}${sale.address ? ` at ${sale.address}` : ""}`);
     marker.dataset.focused = selected ? "true" : "false";
+    marker.dataset.propertyPin = selected ? "true" : "false";
     marker.append(chipTemplate(sale, false, selected));
     map3d.append(marker);
     shown.set(sale.id, { marker, sale, alt: (groundAt(sale.lon, sale.lat) ?? centre.altitude) + PIN_LIFT, half: badgeWidth(money(sale.price)) / 2 + CHIP_SLACK });
   };
 
   /** The camera flight onto a home, handed to whoever asked for it when it lands. */
-  const approach = (sale: Sale3D, onLand: () => void) => {
+  const approach = (sale: Sale3D, onLand: () => void, durationMs = FLY_MS, finalRange = FOCUS_RANGE, approachRange = APPROACH_RANGE) => {
     flight?.stop();
+    const ground = groundAt(sale.lon, sale.lat);
+    const verifiedGround = ground !== null;
     flight = flyToHome(
       map3d,
       {
-        center: { lat: sale.lat, lng: sale.lon, altitude: (groundAt(sale.lon, sale.lat) ?? 0) + PIN_LIFT },
-        range: FOCUS_RANGE,
-        tilt: FOCUS_TILT,
+        center: { lat: sale.lat, lng: sale.lon, altitude: (ground ?? 0) + PIN_LIFT },
+        range: verifiedGround ? finalRange : Math.max(finalRange, UNVERIFIED_GROUND_RANGE),
+        tilt: verifiedGround ? FOCUS_TILT : 45,
         heading: map3d.heading,
       },
       alive,
@@ -544,6 +569,8 @@ async function pinSales(
         endFocus();
         onLand();
       },
+      durationMs,
+      approachRange,
     );
   };
 
@@ -665,11 +692,9 @@ async function pinSales(
   // blank satellite interaction surface over the hero. An address search is the one thing that still
   // moves the mesh from here, so it gets its own pin and its own flight.
   if (!picksEnabled) {
-    const inertFlight = { current: null as Flight | null };
     /**
-     * Take the mesh to a searched home from the inert Start chapter. The frame-by-frame tween this
-     * uses elsewhere is overwritten by Google's own camera while the backdrop is idle, so here the
-     * destination pose is set once. One write sticks where a tween's writes were discarded.
+     * Take the mesh to a searched home from the inert Start chapter. Focus claims camera ownership
+     * before the tween begins, so neither delayed startup nor the story follow loop can overwrite it.
      */
     const flyToInert = (sale: Sale3D) => {
       setFocused(sale.id);
@@ -678,29 +703,15 @@ async function pinSales(
         focus.id = sale.id;
         focus.flying = true;
       }
-      map3d.stopCameraAnimation?.();
-      map3d.center = { lat: sale.lat, lng: sale.lon, altitude: (groundAt(sale.lon, sale.lat) ?? 0) + PIN_LIFT };
-      map3d.range = FOCUS_RANGE;
-      map3d.tilt = FOCUS_TILT;
-      // Hand the camera back to the story only once the mesh reports it has settled. Releasing on a
-      // timer let the chapter write its own pose mid-move and drag the camera back; the settle event
-      // is the first moment the house is actually on screen. A cap covers a mesh that never settles.
-      if (focus) {
-        const mine = sale.id;
-        const release = () => {
-          if (focus && focus.id === mine) focus.flying = false;
-          map3d.removeEventListener("gmp-steadychange", release);
-        };
-        map3d.addEventListener("gmp-steadychange", release);
-        window.setTimeout(release, 6000);
-      }
+      approach(sale, () => onFocusSettled?.(), ADDRESS_FLY_MS, ADDRESS_FOCUS_RANGE, ADDRESS_APPROACH_RANGE);
     };
     return {
       setFocused,
       flyTo: flyToInert,
       destroy() {
-        inertFlight.current?.stop();
-        inertFlight.current = null;
+        flight?.stop();
+        flight = null;
+        endFocus();
         destroyVisuals();
       },
     };
@@ -725,7 +736,7 @@ async function pinSales(
     setFocused(sale.id);
     mountOne(sale);
     if (focus) focus.id = sale.id;
-    approach(sale, () => undefined);
+    approach(sale, () => onFocusSettled?.());
   };
   /**
    * A click on a chip. The first click on a home flies the mesh down to it and hands it to the app,
@@ -760,24 +771,37 @@ async function pinSales(
     return centre ? projector({ center: centre, range: map3d.range, tilt: map3d.tilt, heading: map3d.heading }, host.clientWidth, host.clientHeight) : null;
   };
   /**
-   * The chip under a screen point: inside its box (plus slack), the nearest box centre wins. A chip's
-   * tail rests on Google's mesh, which carries roofs and trees the terrain model does not, so close
-   * up the projection can be a roof's height off vertically; the box grows by that much on screen.
+   * The chip under a screen point: inside its box (plus slack), the nearest box centre wins.
+   *
+   * Google anchors a Marker3DElement by the tip of its tail — the docs call `position` "the
+   * location of the tip of the marker" — and it plants that tip on the *mesh*, which carries roofs
+   * and trees that the terrain model under it does not. So the drawn chip always sits some pixels
+   * ABOVE the projected terrain point, never below it. The pick box follows that: it runs from the
+   * tail tip up past the whole chip, and the roof allowance is added on the top only.
+   *
+   * Centring the box on the terrain point instead (the previous shape) put it half a roof too low,
+   * which missed the chip's upper edge and claimed empty ground below it — hovering the chip did
+   * nothing while hovering the street under it lit the pin.
    */
   const pick = (at: { x: number; y: number }, slack = 0): Sale3D | null => {
     const project = currentProjector();
     if (!project) return null;
     const focal = host.clientHeight / 2 / Math.tan(((FOV_DEG / 2) * Math.PI) / 180);
-    const slackY = Math.min(48, Math.max(CHIP_SLACK, (focal * MESH_SLACK_M) / map3d.range));
+    // How far a roof may lift the chip off the terrain, in pixels at this range. The cap only keeps
+    // a roof-level view from turning the whole frame into one pin's target.
+    const slackY = Math.min(120, Math.max(CHIP_SLACK, (focal * MESH_SLACK_M) / map3d.range));
     let best: Sale3D | null = null;
     let bestGap = Infinity;
     for (const entry of shown.values()) {
       const tip = project(entry.sale.lon, entry.sale.lat, entry.alt);
       if (!tip) continue;
       const dx = Math.abs(tip.x - at.x);
-      const dy = Math.abs(tip.y - BADGE_TAIL - BADGE_H / 2 - at.y);
-      if (dx > entry.half + slack || dy > BADGE_H / 2 + slackY + slack) continue;
-      const gap = Math.hypot(dx, dy);
+      if (dx > entry.half + slack) continue;
+      // The union of every place the chip can be: tail tip down at the terrain, chip top a roof up.
+      const top = tip.y - BADGE_TAIL - BADGE_H - slackY;
+      const bottom = tip.y;
+      if (at.y < top - slack || at.y > bottom + slack) continue;
+      const gap = Math.hypot(dx, at.y - (top + bottom) / 2);
       if (gap < bestGap) {
         bestGap = gap;
         best = entry.sale;
@@ -998,6 +1022,8 @@ export function Explore({
   flyRef,
   zoomRef,
   onUnavailable,
+  onFocusSettled,
+  addressEntrance,
 }: {
   getCamera: () => ViewCamera;
   closing: boolean;
@@ -1034,11 +1060,19 @@ export function Explore({
   /** Whether the already-rendered price pins receive hover/click hit testing. */
   picksEnabled?: boolean;
   /** Lets the app send the mesh to a named home itself, for an address it searched for. */
-  flyRef?: { current: ((sale: Sale3D) => void) | null; frameLine?: (line: Array<[number, number]>) => void };
+  flyRef?: {
+    current: ((sale: Sale3D) => void) | null;
+    frameLine?: (line: Array<[number, number]>) => void;
+    focusPoint?: (point: { lon: number; lat: number }) => void;
+  };
   /** Zooms the backdrop mesh one step in (1) or out (-1); the toolbar's + and − buttons use it. */
   zoomRef?: { current: ((direction: 1 | -1) => void) | null };
   /** Tells the owner to reveal its working map when the optional 3D provider fails. */
   onUnavailable?: () => void;
+  /** Called once a searched-address camera has visibly settled on its home. */
+  onFocusSettled?: () => void;
+  /** Starts a searched-address journey high above this point before descending to its pin. */
+  addressEntrance?: { lat: number; lon: number } | null;
 }) {
   const hazardShapes = useRef<HTMLElement[]>([]);
   const heatShapes = useRef<HTMLElement[]>([]);
@@ -1057,6 +1091,8 @@ export function Explore({
   pick.current = onPickHome;
   const unavailable = useRef(onUnavailable);
   unavailable.current = onUnavailable;
+  const focusSettled = useRef(onFocusSettled);
+  focusSettled.current = onFocusSettled;
   const focus = useRef<Focus>({ id: focusedSaleId, flying: false, picked: null });
   // The app's handle on the mesh's own flight, so an address it searched for is approached exactly
   // the way a clicked pin is, instead of the app having to know how the camera is driven.
@@ -1075,20 +1111,45 @@ export function Explore({
       const lng = (west + east) / 2;
       // The line's diagonal plus a margin, turned into the range that fits a ~50° field of view.
       const spanM = Math.hypot((east - west) * 111_320 * Math.cos((lat * Math.PI) / 180), (north - south) * 110_540);
-      const range = Math.max(500, Math.min(30_000, spanM / Math.tan((25 * Math.PI) / 180) ));
+      const ground = groundAt(lng, lat);
+      const minimumRange = ground === null ? UNVERIFIED_GROUND_RANGE : 500;
+      const range = Math.max(minimumRange, Math.min(30_000, spanM / Math.tan((25 * Math.PI) / 180) ));
       map3d.stopCameraAnimation?.();
       flyToHome(
         map3d,
-        { center: { lat, lng, altitude: 0 }, range, tilt: 45, heading: map3d.heading },
+        { center: { lat, lng, altitude: ground ?? 0 }, range, tilt: 45, heading: map3d.heading },
         () => true,
         () => undefined,
       );
     };
-    flyRef.frameLine = frame;
-    return () => {
-      if (flyRef) flyRef.frameLine = undefined;
+    const focusPoint = (point: { lon: number; lat: number }) => {
+      const map3d = mapRef.current;
+      if (!map3d) return;
+      const ground = groundAt(point.lon, point.lat);
+      map3d.stopCameraAnimation?.();
+      flyToHome(
+        map3d,
+        {
+          center: { lat: point.lat, lng: point.lon, altitude: ground ?? 0 },
+          range: ground === null ? UNVERIFIED_GROUND_RANGE : DESTINATION_FOCUS_RANGE,
+          tilt: ground === null ? 45 : 48,
+          heading: map3d.heading,
+        },
+        () => Boolean(mapRef.current),
+        () => undefined,
+        DESTINATION_FOCUS_MS,
+        3_500,
+      );
     };
-  }, [flyRef]);
+    flyRef.frameLine = frame;
+    flyRef.focusPoint = focusPoint;
+    return () => {
+      if (flyRef) {
+        flyRef.frameLine = undefined;
+        flyRef.focusPoint = undefined;
+      }
+    };
+  }, [flyRef, groundAt]);
 
   useEffect(() => {
     if (!flyRef) return;
@@ -1215,7 +1276,15 @@ export function Explore({
         const Map3DElement = lib.Map3DElement as new (options: Record<string, unknown>) => Map3D;
         const MapMode = lib.MapMode as Record<string, string>;
         const start = backdrop && follow?.current ? follow.current : opened.current;
-        const map3d = new Map3DElement({ ...toGoogle(start, height), mode: MapMode.HYBRID, defaultUIDisabled: true, gestureHandling: backdrop ? "COOPERATIVE" : "GREEDY" });
+        const initialCamera = addressEntrance
+          ? {
+              center: { lat: addressEntrance.lat, lng: addressEntrance.lon, altitude: 0 },
+              range: ADDRESS_START_RANGE,
+              tilt: 46,
+              heading: 18,
+            }
+          : toGoogle(start, height);
+        const map3d = new Map3DElement({ ...initialCamera, mode: MapMode.HYBRID, defaultUIDisabled: true, gestureHandling: backdrop ? "COOPERATIVE" : "GREEDY" });
         mapRef.current = map3d;
         libRef.current = lib;
         host.current.append(map3d);
@@ -1292,7 +1361,7 @@ export function Explore({
         timer = window.setTimeout(mount, 80);
         return;
       }
-      void pinSales(map3d, lib, sales, groundAt, hostNode, cardNode, lots.current, () => alive, backdrop, focus.current, () => pick.current, picksEnabled)
+      void pinSales(map3d, lib, sales, groundAt, hostNode, cardNode, lots.current, () => alive, backdrop, focus.current, () => pick.current, picksEnabled, () => focusSettled.current?.())
         .then((pins) => {
           if (!alive) pins?.destroy();
           else layer.current = pins;

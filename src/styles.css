@@ -2158,3 +2158,109 @@ html.story-3d .map {
   line-height: 1.5;
   color: rgba(255, 255, 255, 0.86);
 }
+
+/* The key to the Prices ground shading. Colour is never the only cue: each row is named too. */
+.dp-heat .dp-heat-bar {
+  height: 8px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+}
+
+.dp-heat-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dp-heat-keys li {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.dp-heat-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.dp-heat-label {
+  color: #fff;
+  font-weight: 600;
+}
+
+.dp-heat-note {
+  font: 11px var(--mono);
+  color: rgba(255, 255, 255, 0.68);
+  text-align: right;
+}
+
+.dp-heat-foot {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.dp-heat-foot em {
+  font-style: normal;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* The house-price line had no rules of its own, so the year labels sat on the line it described
+   and the "+40% ... +77%" pair ran together. The chart is now a row: a named value axis beside the
+   plot, and below it one line naming both axes. */
+.dp-line-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.dp-line {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.dp-axis {
+  font: 9px var(--mono);
+  fill: rgba(255, 255, 255, 0.62);
+}
+
+.dp-grid {
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+/* The value axis, written up the side of the plot so it costs no height. */
+.dp-axis-y {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font: 9px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.dp-line-axis-note {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.dp-line-note {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+  font: 11px var(--mono);
+  color: var(--lime);
+}

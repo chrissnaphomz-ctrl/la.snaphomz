@@ -51,6 +51,7 @@ import { clearPrefs, shareUrl } from "./lib/storage";
 import { AddressSearch } from "./search/AddressSearch";
 import { candidateToRecord, type MlsCandidate } from "./search/client";
 import { areaForAddress } from "./search/area";
+import { AddressJourney, type AddressJourneyState } from "./search/AddressJourney";
 import logoSvg from "./assets/logo.svg?raw";
 
 const DATA_BASE = `${import.meta.env.BASE_URL}data`;
@@ -214,7 +215,11 @@ export function App() {
   /** The sale the 3D mesh has flown to, so the backdrop keeps the mesh instead of the story camera. */
   const [focusedSale, setFocusedSale] = useState<number | null>(null);
   /** The backdrop's own camera flight, so an address goes down to the house the way a pin does. */
-  const flyRef = useRef<((sale: Sale3D) => void) | null>(null) as { current: ((sale: Sale3D) => void) | null; frameLine?: (line: Array<[number, number]>) => void };
+  const flyRef = useRef<((sale: Sale3D) => void) | null>(null) as {
+    current: ((sale: Sale3D) => void) | null;
+    frameLine?: (line: Array<[number, number]>) => void;
+    focusPoint?: (point: { lon: number; lat: number }) => void;
+  };
   /** The backdrop mesh's zoom step, so the toolbar's + and − move the picture the reader sees. */
   const meshZoom = useRef<((direction: 1 | -1) => void) | null>(null);
   const [view,setView]=useState<"street"|"mesh"|null>(null);
@@ -242,6 +247,19 @@ export function App() {
   const pendingSearch = useRef<{ candidate: MlsCandidate; slug: string } | null>(null);
   /** An early landing-page pick, waiting for the discovery index needed to resolve its area. */
   const pendingLandingAddress = useRef<MlsCandidate | null>(null);
+  /** The visible county → neighborhood → home handoff for an address chosen on the landing page. */
+  const [addressJourney, setAddressJourney] = useState<AddressJourneyState | null>(null);
+  const addressJourneyRef = useRef<AddressJourneyState | null>(null);
+  addressJourneyRef.current = addressJourney;
+  const addressJourneyId = useRef(0);
+  const addressJourneyTimer = useRef(0);
+  /**
+   * The camera entrance for the current address search. Unlike the short-lived journey banner this
+   * stays alive until the property is closed, so clearing the banner cannot remount the landed map.
+   * A new id deliberately remounts the 3D surface and gives every later search the same gentle start
+   * as the first search from the landing page.
+   */
+  const [addressFlight, setAddressFlight] = useState<{ id: number; lat: number; lon: number } | null>(null);
   /** A flight to a searched home, waiting for the 3D mesh to mount so there is something to fly. */
   const pendingFlight = useRef<Sale3D | null>(null);
   // Refs do not schedule effects. This counter wakes the flight effect when the landing-page flow
@@ -515,10 +533,34 @@ export function App() {
       const area = areaForAddress(discovery.entries, record.lon, record.lat);
       if (!area) return;
       pendingSearch.current = { candidate, slug: area.slug };
+      const journey: AddressJourneyState = {
+        id: ++addressJourneyId.current,
+        slug: area.slug,
+        lon: record.lon,
+        lat: record.lat,
+        address: candidate.addressSuppressed ? "Selected property" : (candidate.address.full || "Selected property"),
+        areaName: area.name,
+        phase: "loading",
+      };
+      setFocusedArea(area.slug);
+      setSelectedArea(area.slug);
+      setAddressJourney(journey);
+      // Enter the photorealistic surface immediately. The slow movement now belongs to the 3D
+      // camera itself, rather than spending the first part of the journey on the county map.
       pick(area.slug);
     },
     [discovery, pick],
   );
+
+  const revealAddressJourney = useCallback(() => {
+    const current = addressJourneyRef.current;
+    if (!current || current.phase === "reveal") return;
+    window.clearTimeout(addressJourneyTimer.current);
+    setAddressJourney({ ...current, phase: "reveal" });
+    addressJourneyTimer.current = window.setTimeout(() => setAddressJourney(null), 480);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(addressJourneyTimer.current), []);
 
   // The address box is usable while the small discovery index is loading. If someone chooses a
   // result in that window, resolve it as soon as the index arrives instead of dropping the click.
@@ -664,8 +706,15 @@ export function App() {
   );
 
   const groundAt = useCallback(
-    (lon: number, lat: number): number | null => (map ? groundAtPoint(map, lon, lat) : null),
-    [map],
+    (lon: number, lat: number): number | null => {
+      if (!map || !data) return null;
+      const [[west, south], [east, north]] = data.bounds;
+      // The loaded DEM belongs to this neighborhood view. Querying it for a nationwide MLS result
+      // can return zero or a stale tile, which is not a trustworthy elevation for Google's mesh.
+      if (lon < west || lon > east || lat < south || lat > north) return null;
+      return groundAtPoint(map, lon, lat);
+    },
+    [map, data],
   );
 
   const lookAt = useCallback(
@@ -740,7 +789,16 @@ export function App() {
   const openAddressCandidate = useCallback(
     (candidate: MlsCandidate) => {
       const record = candidateToRecord(candidate);
-      if (!record) return;
+      if (!record) return "map" as const;
+      const currentJourney = addressJourneyRef.current;
+      const journeyMatches = currentJourney !== null
+        && Math.abs(currentJourney.lon - record.lon) < 1e-7
+        && Math.abs(currentJourney.lat - record.lat) < 1e-7;
+      setAddressFlight({
+        id: journeyMatches ? currentJourney.id : ++addressJourneyId.current,
+        lat: record.lat,
+        lon: record.lon,
+      });
       const key = candidate.addressSuppressed ? "" : addressKey(candidate.address.full);
       const existing = datasetHomes.find((home) =>
         home.listingId === candidate.listingId ||
@@ -758,12 +816,12 @@ export function App() {
         pendingFlight.current = null;
         setFocusedSale(null);
         openHome(home);
-        return;
+        return "map" as const;
       }
       if (!sale) {
         // An existing home with no pin (a sold record outside the sample): the camera path still lands on it.
         openHome(home);
-        return;
+        return "map" as const;
       }
       // The same two-step approach a clicked pin uses, so an address reads like any other home.
       setFocusedSale(sale.id);
@@ -776,6 +834,7 @@ export function App() {
       setPendingFlightVersion((version) => version + 1);
       flyRef.current?.(sale);
       dispatch({ type: "focus-home", listingId: sale.recordId, camera: camera.read() });
+      return "mesh" as const;
     },
     [datasetHomes, sales3d, openHome, dispatch, camera, story3dUnavailable],
   );
@@ -786,12 +845,17 @@ export function App() {
   const onStory3dUnavailable = useCallback(() => {
     story3dUnavailableRef.current = true;
     setStory3dUnavailable(true);
+    setAddressFlight(null);
     pendingFlight.current = null;
     if (focusedSale !== null && selectedHome) {
       setFocusedSale(null);
       openHome(selectedHome);
+      if (addressJourneyRef.current) {
+        window.clearTimeout(addressJourneyTimer.current);
+        addressJourneyTimer.current = window.setTimeout(revealAddressJourney, 980);
+      }
     }
-  }, [focusedSale, selectedHome, openHome]);
+  }, [focusedSale, selectedHome, openHome, revealAddressJourney]);
 
   // A flight asked for before the mesh existed runs as soon as the backdrop can take it. The mesh
   // handle deliberately knows how to queue until its pin layer mounts and how to add a searched
@@ -825,8 +889,15 @@ export function App() {
     const waiting = pendingSearch.current;
     if (!waiting || !data || !map || data.slug !== waiting.slug) return;
     pendingSearch.current = null;
-    openAddressCandidate(waiting.candidate);
-  }, [data, map, openAddressCandidate]);
+    const current = addressJourneyRef.current;
+    if (current) setAddressJourney({ ...current, phase: "home" });
+    const path = openAddressCandidate(waiting.candidate);
+    // MapLibre has no mesh-settle event. Its close property flight is 900 ms, so reveal just after.
+    if (path === "map") {
+      window.clearTimeout(addressJourneyTimer.current);
+      addressJourneyTimer.current = window.setTimeout(revealAddressJourney, 980);
+    }
+  }, [data, map, openAddressCandidate, revealAddressJourney]);
 
   const closeHome = useCallback(() => {
     orbit.stop();
@@ -834,8 +905,15 @@ export function App() {
     setNearbyOpen(null);
     setFocusedSale(null);
     setSearchedHome(null);
+    setAddressFlight(null);
     dispatch({ type: "close-home", camera: camera.read() });
   }, [dispatch, camera, orbit, map]);
+
+  // Browser/back or the wordmark can leave a focused property without calling closeHome. Do not
+  // carry that address entrance into a later ordinary neighborhood visit.
+  useEffect(() => {
+    if (snapshot.mode === "city") setAddressFlight(null);
+  }, [snapshot.mode]);
 
   // The mesh focus lasts exactly as long as that same home stays open in focus. Closing it, resuming
   // the story, changing neighborhood, leaving for street view, or opening another home by a path
@@ -1179,14 +1257,30 @@ export function App() {
     void camera.fitBounds([[Math.min(...xs),Math.min(...ys)],[Math.max(...xs),Math.max(...ys)]],
       {maxZoom:16,ms:550,padding:{left:55,top:Math.min(124,window.innerHeight*.2),right:mobile?55:480,bottom:mobile?Math.round(window.innerHeight*.55):94}});
   };
+  /**
+   * A nearby-place click is about the destination, not the midpoint of its route. Land on the exact
+   * place with a deliberately wider final frame; "Fit route" remains available when both endpoints
+   * need to be framed together.
+   */
+  const focusRouteTarget=(target:RouteTarget)=>{
+    orbit.stop();
+    if (flyRef.focusPoint) {
+      flyRef.focusPoint({ lon: target.lon, lat: target.lat });
+      return;
+    }
+    const pose=camera.read();
+    if (!pose) return;
+    void camera.flyTo({center:[target.lon,target.lat],zoom:15.4,pitch:48,bearing:pose.bearing,elevation:0},
+      {ms:1400,padding:{left:40,top:90,right:window.innerWidth>900?480:40,bottom:80}});
+  };
   const onRoute=(target:RouteTarget|null,mode:RouteSummary["mode"]="driving")=>{
     const version=++routeVersion.current;
     routeRequest.current?.abort();
     setRoute(null);
     if(!target||!selectedHome){setRouteState("idle");return;}
+    focusRouteTarget(target);
     const request=new AbortController();
     routeRequest.current=request;
-    const generation=camera.current();
     setRouteState("loading");
     void (async()=>{
       let result=await computeRoute(navOrigin,target,mode).catch(()=>null);
@@ -1196,7 +1290,6 @@ export function App() {
       if(!result.available){setRouteState("failed");return;}
       setRouteState("idle");
       setRoute(result.route);
-      if(camera.current()===generation&&!pressed.current)frameRoute(result.route);
     })().catch(()=>{if(version===routeVersion.current)setRouteState("failed")});
   };
   const resumeLabel = state.tour ? `Resume tour · ${chapterName(chapters.find((c) => c.id === state.tour?.chapterId) ?? chapters[0] ?? ({ id: "homes" } as Chapter))}` : null;
@@ -1205,9 +1298,19 @@ export function App() {
   return (
     <>
       {overview && index.length > 0 && (
-        <CityMap index={index} focused={focusedArea} selected={selectedArea} compareIds={snapshot.comparisonIds} markers={markers} onFocus={setFocusedArea} onSelect={setSelectedArea} onOpen={onOpenArea} />
+        <CityMap
+          index={index}
+          focused={focusedArea}
+          selected={selectedArea}
+          compareIds={snapshot.comparisonIds}
+          markers={markers}
+          onFocus={setFocusedArea}
+          onSelect={setSelectedArea}
+          onOpen={onOpenArea}
+        />
       )}
       {data && <MapScene key={data.slug} data={data} hazards={hazards} onReady={setMap} />}
+      {addressJourney && <AddressJourney journey={addressJourney} />}
       <div className="spacers">
         {chapters.map((c) => (
           <section key={c.id} style={{ ["--h" as string]: c.height * 100 }} />
@@ -1483,7 +1586,7 @@ export function App() {
       )}
 
       {explore !== "off" && <Explore getCamera={readCamera} closing={explore === "closing"} minWait={DIVE_MS} onExit={exitExplore} sales={sales3d} groundAt={groundAt} />}
-      {story3d && <Explore key={`story-${data?.slug ?? "area"}`} backdrop follow={storyCam} getCamera={readCamera} closing={false} onExit={() => undefined} onUnavailable={onStory3dUnavailable} sales={sales3d} groundAt={groundAt} hazards={chapter?.layers.some((id) => HAZARD_KEYS.includes(id as never)) ? hazards : null} priceHeat={chapter?.id === "trend" ? heat : null} labels={chapter?.labels ?? []} routes={chapter?.layers.includes("routes") ? (data?.routes ?? []) : []} navRoute={route} onPickHome={pickHome} focusedSaleId={focusedSale} picksEnabled={chapter?.id !== "hero"} flyRef={flyRef} zoomRef={meshZoom} />}
+      {story3d && <Explore key={`story-${data?.slug ?? "area"}-address-${addressFlight?.id ?? "none"}`} backdrop follow={storyCam} getCamera={readCamera} closing={false} onExit={() => undefined} onUnavailable={onStory3dUnavailable} onFocusSettled={revealAddressJourney} addressEntrance={addressFlight ? { lat: addressFlight.lat, lon: addressFlight.lon } : null} sales={sales3d} groundAt={groundAt} hazards={chapter?.layers.some((id) => HAZARD_KEYS.includes(id as never)) ? hazards : null} priceHeat={chapter?.id === "trend" ? heat : null} labels={chapter?.labels ?? []} routes={chapter?.layers.includes("routes") ? (data?.routes ?? []) : []} navRoute={route} onPickHome={pickHome} focusedSaleId={focusedSale} picksEnabled={chapter?.id !== "hero"} flyRef={flyRef} zoomRef={meshZoom} />}
     </>
   );
 }
