@@ -245,7 +245,7 @@ export function buildChapters(data: Neighborhood): Chapter[] {
     question: "What do homes sell for here?",
     headline: "Every sale, last 12 months.",
     accent: "sale",
-    camera: { center, zoomDelta: 1.35, pitch: base.pitch, bearing: base.bearing },
+    camera: { center, zoomDelta: 0.35, pitch: base.pitch, bearing: base.bearing },
     layers: ["home-pointers"],
     playback: "sales",
     timeline: salesTimeline(data),

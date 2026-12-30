@@ -4,7 +4,6 @@ import { saleKindName } from "../components/SaleTeasers";
 import { money } from "../lib/format";
 import { listingUrl } from "../links";
 import { PARCEL_CREDIT, PARCEL_RANGE_MAX, PARCEL_YELLOW, parcelLines, type ParcelLayer } from "./parcels";
-import { watchStill } from "./still";
 import { drawHazards } from "./hazards3d";
 import { clearPriceHeat, drawPriceHeat, type PriceHeatCell } from "./priceGrid3d";
 import { clearStoryOverlays, drawStoryOverlays } from "./storyOverlays3d";
@@ -149,8 +148,6 @@ function badgeWidth(text: string): number {
 }
 /** How far outside the chip's box a pointer still counts as on it. */
 const CHIP_SLACK = 3;
-/** How far the view must move before the pins are picked again for the new area, metres. */
-const REPICK_M = 700;
 /** How far above the terrain model a home's roof may put its chip on the mesh, metres. */
 const MESH_SLACK_M = 10;
 /** The close-up a picked home gets: the same frame a story dot's zoom lands on, metres and degrees. */
@@ -273,12 +270,6 @@ function projector(cam: GoogleCamera, width: number, height: number): (lon: numb
       y: height / 2 - ((v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / depth) * k,
     };
   };
-}
-
-function metresBetween(a: { lat: number; lng: number }, b: { lat: number; lon: number }): number {
-  const dx = (b.lon - a.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180);
-  const dy = (b.lat - a.lat) * 110540;
-  return Math.hypot(dx, dy);
 }
 
 /**
@@ -494,8 +485,6 @@ async function pinSales(
   const collision = (markerLib.CollisionBehavior as Record<string, string> | undefined)?.REQUIRED ?? "REQUIRED";
 
   const shown = new Map<number, { marker: Marker3D; sale: Sale3D; alt: number; half: number }>();
-  /** Where the pins currently mounted were picked for, so a far pan re-picks for the new view. */
-  let pickedFor = { lat: 0, lng: 0 };
   let lit: Sale3D | null = null;
   let focusedMarkerId = focus?.id ?? focus?.picked ?? null;
   const paintMarker = (id: number | null) => {
@@ -525,8 +514,6 @@ async function pinSales(
   /** Put one pin on the mesh. Called for the mounted set, and again for a home a search asked for. */
   const mountOne = (sale: Sale3D) => {
     if (shown.has(sale.id)) return;
-    const centre = map3d.center;
-    if (!centre) return;
     const selected = sale.id === focusedMarkerId;
     const marker = new Marker({
       position: { lat: sale.lat, lng: sale.lon, altitude: 0 },
@@ -545,7 +532,7 @@ async function pinSales(
     marker.dataset.propertyPin = selected ? "true" : "false";
     marker.append(chipTemplate(sale, false, selected));
     map3d.append(marker);
-    shown.set(sale.id, { marker, sale, alt: (groundAt(sale.lon, sale.lat) ?? centre.altitude) + PIN_LIFT, half: badgeWidth(money(sale.price)) / 2 + CHIP_SLACK });
+    shown.set(sale.id, { marker, sale, alt: (groundAt(sale.lon, sale.lat) ?? map3d.center?.altitude ?? 0) + PIN_LIFT, half: badgeWidth(money(sale.price)) / 2 + CHIP_SLACK });
   };
 
   /** The camera flight onto a home, handed to whoever asked for it when it lands. */
@@ -574,115 +561,15 @@ async function pinSales(
     );
   };
 
-  /** The ground the camera can see, in lon/lat, so coverage is judged on what the reader sees. */
-  const frameBounds = (mesh: Map3D): { west: number; east: number; south: number; north: number } | null => {
-    const centre = mesh.center;
-    if (!centre) return null;
-    const width = host.clientWidth;
-    const height = host.clientHeight;
-    const frame = cameraFrame({ center: centre, range: mesh.range, tilt: mesh.tilt, heading: mesh.heading }, width, height);
-    const corners = [groundUnder(frame, 0, 0, groundAt), groundUnder(frame, width, 0, groundAt), groundUnder(frame, 0, height, groundAt), groundUnder(frame, width, height, groundAt)];
-    const lons = corners.filter((p): p is { lon: number; lat: number } => Boolean(p)).map((p) => p.lon);
-    const lats = corners.filter((p): p is { lon: number; lat: number } => Boolean(p)).map((p) => p.lat);
-    // A steep tilt can put a corner behind the camera and past the horizon, so only the corners that
-    // landed on real ground define the frame. Two is enough to name a span.
-    if (lons.length < 2 || lats.length < 2) return null;
-    return { west: Math.min(...lons), east: Math.max(...lons), south: Math.min(...lats), north: Math.max(...lats) };
-  };
+  // The camera can still be moving into Homes when the marker library loads.
+  // Mount the neighborhood inventory once and let the mesh clip off-screen pins.
+  const listings = sales.filter((sale) => sale.status === "for sale").slice(0, HOME_PIN_LIMIT);
+  const sold = sales.filter((sale) => sale.status === "sold").slice(0, SOLD_CONTEXT_LIMIT);
+  const pins = [...listings, ...sold];
+  for (const sale of pins) mountOne(sale);
+  parcels?.ensure(pins.map(({ lon, lat }) => ({ lon, lat })));
 
-  /**
-   * Choose the pins that cover the frame. The bounds are cut into a grid and each cell gives one
-   * home, so the pins reach the edges of what the reader sees instead of clumping where the listings
-   * happen to be densest. `pool` is already ranked, so the first home in a cell wins it.
-   */
-  const takeCovering = (pool: Sale3D[], limit: number, bounds: { west: number; east: number; south: number; north: number }): Sale3D[] => {
-    const columns = Math.max(2, Math.round(Math.sqrt(limit * 1.4)));
-    const rows = Math.max(2, Math.round(limit / columns));
-    const cells = new Map<string, { sale: Sale3D; reach: number }>();
-    for (const sale of pool) {
-      if (sale.lon < bounds.west || sale.lon > bounds.east || sale.lat < bounds.south || sale.lat > bounds.north) continue;
-      const cx = Math.min(columns - 1, Math.floor(((sale.lon - bounds.west) / Math.max(1e-9, bounds.east - bounds.west)) * columns));
-      const cy = Math.min(rows - 1, Math.floor(((sale.lat - bounds.south) / Math.max(1e-9, bounds.north - bounds.south)) * rows));
-      const key = `${cx}:${cy}`;
-      // A cell keeps the home nearest its own centre, so pins sit inside their cell rather than on its edge.
-      const centreLon = bounds.west + ((cx + 0.5) / columns) * (bounds.east - bounds.west);
-      const centreLat = bounds.south + ((cy + 0.5) / rows) * (bounds.north - bounds.south);
-      const reach = Math.hypot((sale.lon - centreLon) * Math.cos((sale.lat * Math.PI) / 180), sale.lat - centreLat);
-      const current = cells.get(key);
-      if (!current || reach < current.reach) cells.set(key, { sale, reach });
-    }
-    // Most spread-out cells first, so a crowded edge does not starve the far side of the frame.
-    const chosen = [...cells.values()].sort((a, b) => a.reach - b.reach).map((cell) => cell.sale).slice(0, limit);
-    if (chosen.length >= limit) return chosen;
-    // Fewer filled cells than slots (a sparse neighbourhood): fill the rest from the pool in frame.
-    for (const sale of pool) {
-      if (chosen.length >= limit) break;
-      if (sale.lon < bounds.west || sale.lon > bounds.east || sale.lat < bounds.south || sale.lat > bounds.north) continue;
-      if (!chosen.includes(sale)) chosen.push(sale);
-    }
-    return chosen;
-  };
-
-  const refresh = () => {
-    const centre = map3d.center;
-    if (!alive() || !centre) return;
-    // Once mounted, markers stay on the exact same homes until the camera moves to a new area. The
-    // view is re-picked only when its centre has travelled far enough that the old pins no longer
-    // cover the frame; a small pan keeps the pins where they are.
-    const bounds = frameBounds(map3d);
-    if (shown.size > 0) {
-      if (!bounds) return;
-      const moved = Math.hypot(
-        (centre.lng - pickedFor.lng) * 111_320 * Math.cos((centre.lat * Math.PI) / 180),
-        (centre.lat - pickedFor.lat) * 110_540,
-      );
-      if (moved < REPICK_M) return;
-      for (const { marker } of shown.values()) marker.remove();
-      shown.clear();
-    }
-    pickedFor = { lat: centre.lat, lng: centre.lng };
-    const ranked = sales
-      .map((sale) => ({ sale, distance: metresBetween(centre, sale) }))
-      .sort((a, b) => a.distance - b.distance);
-    // The 50-slot cap belongs to live inventory. Sold records are a separate context layer and must
-    // never displace a home advertised by the inventory count or property browser.
-    const area = bounds ?? { west: centre.lng - 0.02, east: centre.lng + 0.02, south: centre.lat - 0.02, north: centre.lat + 0.02 };
-    const forSale = takeCovering(ranked.filter(({ sale }) => sale.status === "for sale").map(({ sale }) => sale), HOME_PIN_LIMIT, area);
-    // The sold markers sit beside the for-sale ones, never out on their own: a sold home is context
-    // for a listing next to it, so each is picked from the homes nearest a chosen for-sale pin first.
-    const soldRanked = sales
-      .filter((sale) => sale.status === "sold")
-      .map((sale) => {
-        // The nearest chosen listing, not the average: a sold home next to one listing is the point.
-        const near = forSale.reduce((best, listing) => {
-          const dx = (listing.lon - sale.lon) * 111_320 * Math.cos((sale.lat * Math.PI) / 180);
-          const dy = (listing.lat - sale.lat) * 110_540;
-          return Math.min(best, Math.hypot(dx, dy));
-        }, Infinity);
-        return { sale, near };
-      })
-      .sort((a, b) => a.near - b.near)
-      .map(({ sale }) => sale);
-    const sold = takeCovering(soldRanked, SOLD_CONTEXT_LIMIT, area);
-    const nearest = [...forSale, ...sold].map((sale) => ({ sale, distance: metresBetween(centre, sale) })).sort((a, b) => a.distance - b.distance);
-    // Never discard the home currently being approached or shown, even if the camera reports a
-    // transient centre while settling at the end of the flight.
-    const focusedId = focusedMarkerId;
-    if (focusedId !== null && !nearest.some(({ sale }) => sale.id === focusedId)) {
-      const focused = sales.find((sale) => sale.id === focusedId);
-      if (focused) nearest.push({ sale: focused, distance: 0 });
-    }
-    for (const { sale } of nearest) mountOne(sale);
-    parcels?.ensure(nearest.map(({ sale }) => ({ lon: sale.lon, lat: sale.lat })));
-  };
-  const onSteady = (event: Event) => {
-    if ((event as Event & { isSteady?: boolean }).isSteady) refresh();
-  };
-  map3d.addEventListener("gmp-steadychange", onSteady);
-  const stopWatching = watchStill(map3d, alive, refresh);
   const destroyVisuals = () => {
-    stopWatching();
-    map3d.removeEventListener("gmp-steadychange", onSteady);
     for (const { marker } of shown.values()) marker.remove();
     shown.clear();
   };
