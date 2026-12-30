@@ -111,13 +111,6 @@ export type Sale3D = {
   interactive: boolean;
 };
 
-type Marker3D = HTMLElement & {
-  position: { lat: number; lng: number; altitude: number };
-  collisionPriority?: number;
-  drawsWhenOccluded?: boolean;
-  zIndex?: number;
-};
-
 /** The feed is capped at 50 live homes; every one of them must have a marker. */
 export const HOME_PIN_LIMIT = 50;
 const SOLD_CONTEXT_LIMIT = 10;
@@ -133,8 +126,7 @@ const PIN_LIFT = 5;
 const PIN_COLOURS: Record<Sale3D["status"], string> = { sold: "#fb923c", "for sale": "#dcf763" };
 /**
  * Each home is a price chip: a rounded box with a tail down to the roof, drawn as an SVG image so
- * the price is bold and lit, while Google still places it, keeps it the same size at any distance
- * and hides it behind hills like any marker. Sizes in css px; the chip's tail tip is the anchor.
+ * the price stays legible at any distance. The tail tip anchors the badge in screen pixels.
  */
 const CHIP_H = 46;
 const CHIP_TAIL = 12;
@@ -146,10 +138,6 @@ const BADGE_TAIL = 10;
 function badgeWidth(text: string): number {
   return Math.max(70, Math.round(text.length * 10) + 22);
 }
-/** How far outside the chip's box a pointer still counts as on it. */
-const CHIP_SLACK = 3;
-/** How far above the terrain model a home's roof may put its chip on the mesh, metres. */
-const MESH_SLACK_M = 10;
 /** The close-up a picked home gets: the same frame a story dot's zoom lands on, metres and degrees. */
 const FOCUS_RANGE = 240;
 const FOCUS_TILT = 58;
@@ -230,20 +218,9 @@ function chipImage(text: string, status: Sale3D["status"], hot: boolean, selecte
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-/** The marker's graphic. Google only reads a template once, so a change is a new template. */
-function chipTemplate(sale: Sale3D, hot: boolean, selected = false): HTMLTemplateElement {
-  const template = document.createElement("template");
-  const image = document.createElement("img");
-  image.src = chipImage(money(sale.price), sale.status, hot, selected);
-  image.alt = "";
-  template.content.append(image);
-  return template;
-}
-
 /**
  * Screen position of a world point under Google's camera, which is a pinhole `range` metres behind
- * the centre, tilted off the nadir by `tilt` and turned to `heading`. Google draws its markers in
- * WebGL and reports nothing about where, so this is how a pointer finds a pin.
+ * the centre, tilted off the nadir by `tilt` and turned to `heading`.
  */
 type Frame = { cam: GoogleCamera; width: number; height: number; f: number[]; P: number[]; r: number[]; u: number[]; k: number; mlat: number; mlon: number };
 
@@ -442,25 +419,9 @@ function flyToHome(map3d: Map3D, end: GoogleCamera, alive: () => boolean, onLand
   };
 }
 
-/**
- * The homes as price chips on Google's mesh, with a card that follows the pointer onto a chip.
- * Google's 3D markers only report clicks, so the hover is ours: every frame the chips are projected
- * through the camera model above and the pointer is matched to the chip it is inside. The chip
- * under the pointer lights up, and so does its lot. A click on a chip opens its listing; a tap (no
- * hover) pins the card, whose link opens the listing. Every live listing is kept (up to the feed's
- * HOME_PIN_LIMIT cap), with a smaller separate sample of nearby sold records for market context.
- * That set is mounted once and never replaced during a pan, so every banner remains attached to the
- * same home for the life of the 3D scene.
- *
- * `through` is the story backdrop, where the mesh takes no pointer input at all so the page keeps
- * its wheel, its text and its buttons. There the same pointer is read from the page and a point the
- * story's own chrome covers is left to that chrome, so only a chip under the pointer answers. On the
- * backdrop a click is a two-step: the first flies the mesh down to the home and lets the app open
- * its panel, the second on that same home opens the listing.
- */
-async function pinSales(
+/** Draw and hit-test the same price badges above the 3D map. */
+function pinSales(
   map3d: Map3D,
-  lib: Record<string, unknown>,
   sales: Sale3D[],
   groundAt: (lon: number, lat: number) => number | null,
   host: HTMLElement,
@@ -472,19 +433,8 @@ async function pinSales(
   pickHandler?: () => ((sale: Sale3D) => void) | undefined,
   picksEnabled = true,
   onFocusSettled?: () => void,
-): Promise<PinLayer | null> {
-  if (sales.length === 0 || !window.google) return null;
-  const Marker = lib.Marker3DElement as new (options: Record<string, unknown>) => Marker3D;
-  const AltitudeMode = lib.AltitudeMode as Record<string, string>;
-  const markerLib = await window.google.maps.importLibrary("marker");
-  if (!alive()) return null;
-  const onMesh = AltitudeMode.RELATIVE_TO_MESH ?? AltitudeMode.CLAMP_TO_GROUND;
-  // The pointer projection knows about every mounted listing but Google does not expose which
-  // optional markers it hid after collision resolution. Requiring the marker keeps the visual and
-  // interactive layers honest: if a listing can produce a card, its marker is visible.
-  const collision = (markerLib.CollisionBehavior as Record<string, string> | undefined)?.REQUIRED ?? "REQUIRED";
-
-  const shown = new Map<number, { marker: Marker3D; sale: Sale3D; alt: number; half: number }>();
+): PinLayer {
+  const shown = new Map<number, { marker: HTMLImageElement; sale: Sale3D; alt: number | null; tip: { x: number; y: number } | null }>();
   let lit: Sale3D | null = null;
   let focusedMarkerId = focus?.id ?? focus?.picked ?? null;
   const paintMarker = (id: number | null) => {
@@ -493,10 +443,8 @@ async function pinSales(
     if (!entry) return;
     const selected = id === focusedMarkerId;
     const hot = id === lit?.id;
-    entry.marker.querySelector("template")?.replaceWith(chipTemplate(entry.sale, hot, selected));
-    entry.marker.zIndex = selected ? 1000 : entry.sale.status === "for sale" ? 2 : 1;
-    entry.marker.collisionPriority = selected ? 1000 : entry.sale.status === "for sale" ? 2 : 1;
-    entry.marker.drawsWhenOccluded = true;
+    entry.marker.src = chipImage(money(entry.sale.price), entry.sale.status, hot, selected);
+    entry.marker.style.zIndex = String(selected ? 4 : hot ? 3 : entry.sale.status === "for sale" ? 2 : 1);
     entry.marker.dataset.focused = selected ? "true" : "false";
     entry.marker.dataset.propertyPin = selected ? "true" : "false";
   };
@@ -511,28 +459,53 @@ async function pinSales(
   };
   let flight: Flight | null = null;
 
-  /** Put one pin on the mesh. Called for the mounted set, and again for a home a search asked for. */
+  /** Mount a neighborhood badge or a home selected by address. */
   const mountOne = (sale: Sale3D) => {
     if (shown.has(sale.id)) return;
-    const selected = sale.id === focusedMarkerId;
-    const marker = new Marker({
-      position: { lat: sale.lat, lng: sale.lon, altitude: 0 },
-      altitudeMode: onMesh,
-      extruded: false,
-      sizePreserved: true,
-      collisionBehavior: collision,
-      collisionPriority: selected ? 1000 : sale.status === "for sale" ? 2 : 1,
-      drawsWhenOccluded: true,
-      zIndex: selected ? 1000 : sale.status === "for sale" ? 2 : 1,
-    });
+    const marker = document.createElement("img");
+    marker.className = "price-badge";
+    marker.hidden = true;
+    marker.draggable = false;
+    marker.style.pointerEvents = picksEnabled ? "auto" : "none";
+    if (sale.interactive) marker.style.cursor = "pointer";
     marker.dataset.listingStatus = sale.status;
     marker.dataset.listingId = String(sale.id);
     marker.setAttribute("aria-label", `${sale.status === "for sale" ? "For sale" : "Sold"} ${money(sale.price)}${sale.address ? ` at ${sale.address}` : ""}`);
-    marker.dataset.focused = selected ? "true" : "false";
-    marker.dataset.propertyPin = selected ? "true" : "false";
-    marker.append(chipTemplate(sale, false, selected));
-    map3d.append(marker);
-    shown.set(sale.id, { marker, sale, alt: (groundAt(sale.lon, sale.lat) ?? map3d.center?.altitude ?? 0) + PIN_LIFT, half: badgeWidth(money(sale.price)) / 2 + CHIP_SLACK });
+    host.append(marker);
+    shown.set(sale.id, { marker, sale, alt: groundAt(sale.lon, sale.lat), tip: null });
+    paintMarker(sale.id);
+    lastPose = "";
+  };
+
+  let lastPose = "";
+  const positionBadges = () => {
+    const { center, range, tilt, heading } = map3d;
+    if (!center) return;
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    const pose = [center.lat, center.lng, center.altitude, range, tilt, heading, width, height].join("|");
+    if (pose === lastPose) return;
+    lastPose = pose;
+    const project = projector({ center, range, tilt, heading }, width, height);
+    for (const entry of shown.values()) {
+      const { sale, marker } = entry;
+      const tip = project(sale.lon, sale.lat, (entry.alt ?? center.altitude ?? 0) + PIN_LIFT);
+      entry.tip = tip;
+      marker.hidden = !tip;
+      if (tip) marker.style.transform = `translate(${tip.x}px, ${tip.y}px) translate(-50%, -100%)`;
+    }
+  };
+  let frame = 0;
+  const updatePositions = () => {
+    if (!alive()) return;
+    positionBadges();
+    frame = requestAnimationFrame(updatePositions);
+  };
+  const refreshElevations = () => {
+    for (const entry of shown.values()) {
+      entry.alt = groundAt(entry.sale.lon, entry.sale.lat) ?? entry.alt;
+    }
+    lastPose = "";
   };
 
   /** The camera flight onto a home, handed to whoever asked for it when it lands. */
@@ -561,24 +534,27 @@ async function pinSales(
     );
   };
 
-  // The camera can still be moving into Homes when the marker library loads.
-  // Mount the neighborhood inventory once and let the mesh clip off-screen pins.
+  // Mount the neighborhood inventory even while the camera is moving into Homes.
   const listings = sales.filter((sale) => sale.status === "for sale").slice(0, HOME_PIN_LIMIT);
   const sold = sales.filter((sale) => sale.status === "sold").slice(0, SOLD_CONTEXT_LIMIT);
   const pins = [...listings, ...sold];
   for (const sale of pins) mountOne(sale);
   parcels?.ensure(pins.map(({ lon, lat }) => ({ lon, lat })));
 
+  map3d.addEventListener("gmp-steadychange", refreshElevations);
   const destroyVisuals = () => {
+    cancelAnimationFrame(frame);
+    map3d.removeEventListener("gmp-steadychange", refreshElevations);
     for (const { marker } of shown.values()) marker.remove();
     shown.clear();
   };
 
-  // Start pre-renders the exact same mesh markers but leaves them inert. This keeps the first frame
+  // Start pre-renders the same price badges but leaves them inert. This keeps the first frame
   // informative without installing the page-wide pointer projection that previously exposed a
   // blank satellite interaction surface over the hero. An address search is the one thing that still
   // moves the mesh from here, so it gets its own pin and its own flight.
   if (!picksEnabled) {
+    updatePositions();
     /**
      * Take the mesh to a searched home from the inert Start chapter. Focus claims camera ownership
      * before the tween begins, so neither delayed startup nor the story follow loop can overwrite it.
@@ -609,7 +585,6 @@ async function pinSales(
   let hover: Sale3D | null = null;
   let pinned: Sale3D | null = null;
   let down: { x: number; y: number; touch: boolean } | null = null;
-  let frame = 0;
   let groundKey = "";
 
   /**
@@ -653,53 +628,11 @@ async function pinSales(
       onPick(sale);
     });
   };
-  const currentProjector = () => {
-    const centre = map3d.center;
-    return centre ? projector({ center: centre, range: map3d.range, tilt: map3d.tilt, heading: map3d.heading }, host.clientWidth, host.clientHeight) : null;
-  };
-  /**
-   * The chip under a screen point: inside its box (plus slack), the nearest box centre wins.
-   *
-   * Google anchors a Marker3DElement by the tip of its tail — the docs call `position` "the
-   * location of the tip of the marker" — and it plants that tip on the *mesh*, which carries roofs
-   * and trees that the terrain model under it does not. So the drawn chip always sits some pixels
-   * ABOVE the projected terrain point, never below it. The pick box follows that: it runs from the
-   * tail tip up past the whole chip, and the roof allowance is added on the top only.
-   *
-   * Centring the box on the terrain point instead (the previous shape) put it half a roof too low,
-   * which missed the chip's upper edge and claimed empty ground below it — hovering the chip did
-   * nothing while hovering the street under it lit the pin.
-   */
-  const pick = (at: { x: number; y: number }, slack = 0): Sale3D | null => {
-    const project = currentProjector();
-    if (!project) return null;
-    const focal = host.clientHeight / 2 / Math.tan(((FOV_DEG / 2) * Math.PI) / 180);
-    // How far a roof may lift the chip off the terrain, in pixels at this range. The cap only keeps
-    // a roof-level view from turning the whole frame into one pin's target.
-    const slackY = Math.min(120, Math.max(CHIP_SLACK, (focal * MESH_SLACK_M) / map3d.range));
-    let best: Sale3D | null = null;
-    let bestGap = Infinity;
-    for (const entry of shown.values()) {
-      const tip = project(entry.sale.lon, entry.sale.lat, entry.alt);
-      if (!tip) continue;
-      const dx = Math.abs(tip.x - at.x);
-      if (dx > entry.half + slack) continue;
-      // The union of every place the chip can be: tail tip down at the terrain, chip top a roof up.
-      const top = tip.y - BADGE_TAIL - BADGE_H - slackY;
-      const bottom = tip.y;
-      if (at.y < top - slack || at.y > bottom + slack) continue;
-      const gap = Math.hypot(dx, at.y - (top + bottom) / 2);
-      if (gap < bestGap) {
-        bestGap = gap;
-        best = entry.sale;
-      }
-    }
-    return best;
-  };
-  /** The chip the pointer means: on the backdrop, a chip the story's chrome covers is not the pointer's. */
-  const chipAt = (at: { x: number; y: number }, slack = 0): Sale3D | null => {
-    const sale = pick(at, slack);
-    return sale && !isTaken(at) ? sale : null;
+  const chipAt = (at: { x: number; y: number }): Sale3D | null => {
+    const target = document.elementFromPoint(at.x, at.y);
+    if (!(target instanceof HTMLImageElement) || target.parentElement !== host) return null;
+    const entry = shown.get(Number(target.dataset.listingId));
+    return entry?.marker === target ? entry.sale : null;
   };
   /** The chip with the card lights up, and so does its lot. */
   const light = (sale: Sale3D | null) => {
@@ -710,42 +643,8 @@ async function pinSales(
     paintMarker(sale?.id ?? null);
     parcels?.highlight(sale ? { lon: sale.lon, lat: sale.lat } : null, PARCEL_YELLOW, PIN_LOT_REACH);
   };
-  // Where the pointer is read from. Over the mesh the map holds it. On the story backdrop the mesh
-  // stays inert (see `.explore.backdrop`), so the page keeps its wheel, its text and its own buttons;
-  // the pointer is read from the page instead and the point is hit-tested from the outside, so only
-  // a point the story's chrome does not cover can belong to a chip.
   const surface: EventTarget = through ? window : host;
-  const cursorOn = (through ? document.documentElement : host).style;
-  /**
-   * True when the point is the page itself with nothing of the story's on it. Only a backdrop needs
-   * this: its mesh takes no pointer input, so a hover and a click there are matched to a chip by hand,
-   * and the story's own buttons and panels must keep what is theirs. Its text stays clickable-looking
-   * but is pointer-transparent on purpose (it lets the map through), so it is not in the way here.
-   */
-  const isBarePage = (target: EventTarget | null): boolean => {
-    if (!through) return true;
-    return (
-      target === document.body ||
-      target === document.documentElement ||
-      (target instanceof Element &&
-        (target.id === "root" ||
-          target.tagName === "GMP-MAP-3D" ||
-          target.classList.contains("explore-map")))
-    );
-  };
-  const onCardAt = (at: { x: number; y: number }): boolean => {
-    if (!through) return false;
-    const top = document.elementFromPoint(at.x, at.y);
-    return Boolean(top && card.contains(top));
-  };
-  /** True when the point belongs to the story rather than to the page and its pins. */
-  const isTaken = (at: { x: number; y: number }): boolean => {
-    if (!through) return false;
-    const top = document.elementFromPoint(at.x, at.y);
-    // Nothing there, or the pin's own card: ours either way.
-    if (!top || card.contains(top)) return false;
-    return !isBarePage(top) && !host.contains(top);
-  };
+  const onCardAt = (at: { x: number; y: number }) => card.contains(document.elementFromPoint(at.x, at.y));
   const show = (sale: Sale3D | null, keep: boolean) => {
     const was = pinned ?? hover;
     if (keep) pinned = sale;
@@ -756,12 +655,12 @@ async function pinSales(
       card.classList.toggle("show", now !== null);
     }
     card.classList.toggle("pinned", pinned !== null);
-    cursorOn.cursor = hover?.interactive ? "pointer" : "";
     light(now);
   };
   const tick = () => {
     if (!alive()) return;
     frame = requestAnimationFrame(tick);
+    positionBadges();
     // Which chip is under the pointer. While the button is down the hover is frozen, so a click on
     // a chip keeps it through the release; a drag lets go of it below.
     if (pointer && !down) {
@@ -783,8 +682,7 @@ async function pinSales(
     const sale = pinned ?? hover;
     if (sale) {
       const entry = shown.get(sale.id);
-      const project = currentProjector();
-      const at = entry && project ? project(sale.lon, sale.lat, entry.alt) : null;
+      const at = entry?.tip;
       const width = host.clientWidth;
       const height = host.clientHeight;
       if (!at || at.x < -40 || at.x > width + 40 || at.y < -40 || at.y > height + 40) {
@@ -813,7 +711,7 @@ async function pinSales(
     if (!pinned) parcels?.highlight(null);
   };
   const onCardLeave = (event: PointerEvent) => {
-    if (event.relatedTarget instanceof Node && host.contains(event.relatedTarget)) return;
+    if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
     if (hover) show(null, false);
   };
   const onCardClick = (event: MouseEvent) => {
@@ -825,7 +723,7 @@ async function pinSales(
   const onDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
     // A press that lands on the story's own chrome is the story's, not a pin's.
-    if (!isBarePage(event.target)) return;
+    if (!(event.target instanceof Node) || !host.contains(event.target)) return;
     down = { x: event.clientX, y: event.clientY, touch: event.pointerType === "touch" };
   };
   const onUp = (event: PointerEvent) => {
@@ -834,16 +732,14 @@ async function pinSales(
     const touch = down.touch;
     down = null;
     if (!tap) return;
+    const sale = chipAt({ x: event.clientX, y: event.clientY });
     if (touch) {
       // No hover on a touch screen: a tap on a chip pins its card; on the story's backdrop it also
       // flies down to that home. A tap elsewhere lets the card go.
-      const sale = chipAt({ x: event.clientX, y: event.clientY }, 8);
       show(sale, true);
-      if (sale && pickHandler?.()) pickPin(sale);
-    } else {
-      const sale = hover;
-      if (sale) pickPin(sale);
+      if (!pickHandler?.()) return;
     }
+    if (sale) pickPin(sale);
   };
   const leaveOn: EventTarget = through ? document.documentElement : host;
   // The DOM listener type is the generic Event; the handlers above want the pointer or mouse event.
@@ -867,7 +763,6 @@ async function pinSales(
     setFocused,
     flyTo: flyToPin,
     destroy() {
-      cancelAnimationFrame(frame);
       flight?.stop();
       flight = null;
       endFocus();
@@ -880,7 +775,6 @@ async function pinSales(
       surface.removeEventListener("pointercancel", onLeaveL);
       card.removeEventListener("pointerleave", onCardLeaveL);
       card.removeEventListener("click", onCardClickL);
-      cursorOn.cursor = "";
     },
   };
 }
@@ -1233,8 +1127,7 @@ export function Explore({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Every chapter gets mesh-anchored Marker3DElements. Start passes picksEnabled=false, which keeps
-  // those pre-rendered markers visible but omits their page-wide hover/click projection.
+  // Start displays the same badges without enabling property selection.
   useEffect(() => {
     let alive = true;
     let timer = 0;
@@ -1248,12 +1141,8 @@ export function Explore({
         timer = window.setTimeout(mount, 80);
         return;
       }
-      void pinSales(map3d, lib, sales, groundAt, hostNode, cardNode, lots.current, () => alive, backdrop, focus.current, () => pick.current, picksEnabled, () => focusSettled.current?.())
-        .then((pins) => {
-          if (!alive) pins?.destroy();
-          else layer.current = pins;
-        })
-        .catch(() => undefined);
+      if (!sales.length) return;
+      layer.current = pinSales(map3d, sales, groundAt, hostNode, cardNode, lots.current, () => alive, backdrop, focus.current, () => pick.current, picksEnabled, () => focusSettled.current?.());
     };
     mount();
     return () => {

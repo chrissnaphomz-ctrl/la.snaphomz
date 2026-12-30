@@ -1560,6 +1560,14 @@ button.label-card:hover {
   transition: opacity 450ms ease;
 }
 
+.explore-map .price-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  user-select: none;
+}
+
 .explore-map gmp-map-3d {
   display: block;
   width: 100%;
@@ -1605,7 +1613,7 @@ button.label-card:hover {
 .pin-tip.show {
   pointer-events: auto;
   cursor: pointer;
-  transition: border-color 150ms, transform 150ms;
+  transition: border-color 150ms;
 }
 
 .pin-tip.show:hover {
@@ -1884,11 +1892,8 @@ html.exploring .labels {
    ordinary wheel still scrolls the story. The MapLibre canvas is hidden while the backdrop is up,
    so the two renderers never draw on top of each other.
 
-   The price chips on it stay hoverable and clickable without the mesh taking a single event: the pin
-   layer reads the pointer off the window, projects the chips through the same camera model Google
-   draws with, and hit-tests the point against the story's own chrome by hand. The story panels sit
-   above the mesh and keep their own input. The hover card is mounted beside this element rather than
-   inside it, so its 41 outranks the story chrome instead of being trapped in this z-index: 0 context. */
+   Price badges sit above the map and below the story panels. The browser hit-tests each
+   badge directly. The hover card sits beside the backdrop so it can overlap the story text. */
 .explore.backdrop {
   position: fixed;
   inset: 0;
