@@ -44,6 +44,9 @@ export type HazardKey = (typeof HAZARD_KEYS)[number];
 export type HazardGeometry = Partial<Record<HazardKey, FeatureCollection | null>>;
 export type HazardAnchor = { lon: number; lat: number; props: Record<string, unknown> };
 
+/** One home as a data tuple (see `sales`). */
+export type HomeRow = [number, number, number, number, number, number, number, string, string, (number | null)?];
+
 export type Neighborhood = {
   slug: string;
   name: string;
@@ -76,14 +79,18 @@ export type Neighborhood = {
       byBeds: Record<string, { count: number; medianRent: number }>;
     } | null;
   };
-  /** [lon, lat, price, sqft, kind (0 house, 1 condo, 2 other), beds, monthsAgo, listingId ("" when unknown), street address] */
-  sales: Array<[number, number, number, number, number, number, number, string, string]>;
+  /**
+   * One home: [lon, lat, price, sqft, kind (0 house, 1 condo, 2 other), beds, monthsAgo,
+   * listingId ("" when unknown), street address, baths]. `baths` is the tenth, optional field;
+   * rows written before the feed carried it simply have no value, and the summary leaves it out.
+   */
+  sales: HomeRow[];
   /**
    * Homes for sale right now, in the same shape as `sales`; the seventh field is months before the
    * end of the sales window the home was listed (negative when listed after it). Absent until the
    * neighborhood has been refreshed by scripts/fetch_active_listings.py.
    */
-  active?: Array<[number, number, number, number, number, number, number, string, string]>;
+  active?: HomeRow[];
   /** UTC time of the last successful RealEstateAPI active-listing refresh. */
   activeFetchedAt?: string;
   schools: School[];

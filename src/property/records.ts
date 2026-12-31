@@ -9,8 +9,8 @@
 
 import type { PropertySource, PropertyRecord } from "./types";
 
-/** One row of `sales` or `active`, exactly as the data file writes it. */
-export type RawHome = [number, number, number, number, number, number, number, string, string];
+/** One row of `sales` or `active`, exactly as the data file writes it (baths are optional). */
+export type RawHome = [number, number, number, number, number, number, number, string, string, (number | null)?];
 
 /** The part of a neighborhood this module reads. `Neighborhood` satisfies it. */
 export type NeighborhoodLike = {

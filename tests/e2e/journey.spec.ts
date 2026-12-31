@@ -243,8 +243,8 @@ test.describe("arrival", () => {
   test(`direct deep link: ${ROWS.direct}`, async ({ page }) => {
     await open(page, "#/venice", ROWS.direct);
     await waitForStory(page, ROWS.direct);
-    // Venice's name reaches the header select, which is the story surface's own label.
-    await expect(page.locator('select[aria-label="Neighborhood"]')).toHaveValue("venice");
+    // Venice's name reaches the town selector at the bottom of the story.
+    await expect(page.locator(".town-selector-button")).toContainText("Venice");
   });
 
   test(`typing filters locally: ${ROWS.manual}`, async ({ page }) => {

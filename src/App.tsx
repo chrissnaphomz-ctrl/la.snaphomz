@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "./app/useAppState";
 import { useCamera } from "./app/useCamera";
 import { Labels } from "./components/Labels";
-import { Neighbors } from "./components/Neighbors";
+import { TownSelector } from "./components/TownSelector";
 import { Explore, exploreAvailable, type Sale3D, type ViewCamera } from "./explore/Explore";
 import { CityMap } from "./Overview";
 import { distanceM } from "./lib/geo";
@@ -75,6 +75,7 @@ function pinFromRecord(record: PropertyRecord): Sale3D {
     sqft: record.sqft,
     kind: record.kind,
     beds: record.beds,
+    baths: record.detail?.baths ?? null,
     when: record.when,
     listing: record.listingId,
     address: record.address,
@@ -154,28 +155,8 @@ const LEGEND: Record<string, Array<{ swatch: string; label: string }>> = {
   ],
 };
 
-function nearby(index: IndexEntry[], current: string, limit: number): IndexEntry[] {
-  const here = index.find((entry) => entry.slug === current);
-  if (!here) return index.slice(0, limit);
-  return [...index].sort((a, b) => distanceM(here.center, a.center) - distanceM(here.center, b.center)).slice(0, limit);
-}
-
 function addressKey(value: string): string {
   return value.toLowerCase().replace(/\b(street|st|avenue|ave|road|rd|drive|dr|boulevard|blvd|court|ct|place|pl)\b\.?/g, " ").replace(/[^a-z0-9#]+/g, " ").trim();
-}
-
-function NeighborhoodChips({ index, current, onPick, title }: { index: IndexEntry[]; current: string; onPick: (slug: string) => void; title?: string }) {
-  return (
-    <div className="chips">
-      {title && <span className="chips-title">{title}</span>}
-      {nearby(index, current, 7).map((entry) => (
-        <button key={entry.slug} className={`chip ${entry.slug === current ? "chip-on" : ""}`} onClick={() => onPick(entry.slug)}>
-          <span>{entry.name}</span>
-          <small>{money(entry.medianPrice)} median</small>
-        </button>
-      ))}
-    </div>
-  );
 }
 
 export function App() {
@@ -223,7 +204,7 @@ export function App() {
   /** The backdrop mesh's zoom step, so the toolbar's + and − move the picture the reader sees. */
   const meshZoom = useRef<((direction: 1 | -1) => void) | null>(null);
   const [view,setView]=useState<"street"|"mesh"|null>(null);
-  const [saleTip, setSaleTip] = useState<{lat:number;lon:number; price: number; beds: number; sqft: number; kind: number; address: string; when: string; status: "sold" | "for sale" } | null>(null);
+  const [saleTip, setSaleTip] = useState<{lat:number;lon:number; price: number; beds: number; baths: number | null; sqft: number; kind: number; address: string; when: string; status: "sold" | "for sale" } | null>(null);
   const tipNode = useRef<HTMLDivElement>(null);
   const tipAt = useRef({ x: 0, y: 0 });
   const tipFor = useRef(-1);
@@ -512,6 +493,11 @@ export function App() {
         if (snapshot.mode === "guided") window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
+      // Leaving this town: drop its data straight away so no price badge or short summary of the
+      // old town lingers on the way to the next, and open the next story at its first chapter.
+      setData(null);
+      setHazards(null);
+      window.scrollTo(0, 0);
       window.location.hash = next ? `/${next}` : "/";
       dispatch(next ? { type: "enter-neighborhood", slug: next } : { type: "city" });
     },
@@ -612,6 +598,7 @@ export function App() {
       sqft: s[3],
       kind: s[4],
       beds: s[5],
+      baths: Number.isFinite(s[9]) && Number(s[9]) > 0 ? Number(s[9]) : null,
       when: saleMonth(data.market.window.to, s[6]),
       listing: interactive ? (s[7] ?? "") : "",
       address: s[8] ?? "",
@@ -932,7 +919,7 @@ export function App() {
   // layers but never open a property panel or listing redirect.
   useEffect(() => {
     if (!map || !mapAlive(map) || !data) return;
-    type SaleHit = { id: number; lon: number; lat: number; price: number; beds: number; sqft: number; kind: number; listing: string; address: string; when: string; status: "sold" | "for sale" };
+    type SaleHit = { id: number; lon: number; lat: number; price: number; beds: number; baths: number | null; sqft: number; kind: number; listing: string; address: string; when: string; status: "sold" | "for sale" };
     const salesRows = data.sales;
     const activeRows = data.active ?? [];
     const windowTo = data.market.window.to;
@@ -953,7 +940,7 @@ export function App() {
       }
       if(best<0)return null;
       const s = activeRows[best];
-      return { id: salesRows.length + best, lon: s[0], lat: s[1], price: s[2], sqft: s[3], kind: s[4], beds: s[5], listing: s[7] ?? "", address: s[8] ?? "", when: saleMonth(windowTo, s[6]), status: "for sale" };
+      return { id: salesRows.length + best, lon: s[0], lat: s[1], price: s[2], sqft: s[3], kind: s[4], beds: s[5], baths: Number.isFinite(s[9]) && Number(s[9]) > 0 ? Number(s[9]) : null, listing: s[7] ?? "", address: s[8] ?? "", when: saleMonth(windowTo, s[6]), status: "for sale" };
     };
     const releaseHover = () => {
       const current = hovering.current;
@@ -1011,7 +998,7 @@ export function App() {
       }
       if (tipFor.current !== hit.id) {
         tipFor.current = hit.id;
-        setSaleTip({lat:hit.lat,lon:hit.lon, price: hit.price, beds: hit.beds, sqft: hit.sqft, kind: hit.kind, address: hit.address, when: hit.when, status: hit.status });
+        setSaleTip({lat:hit.lat,lon:hit.lon, price: hit.price, beds: hit.beds, baths: hit.baths, sqft: hit.sqft, kind: hit.kind, address: hit.address, when: hit.when, status: hit.status });
       }
     };
     const onLeave = () => {
@@ -1343,17 +1330,6 @@ export function App() {
           <span className="poc" title={`build ${build}`}>
             {snapshot.mode === "guided" && explore === "off" ? panned?"scroll to zoom":"drag to look around · ctrl + scroll zooms" : `${city.name} neighborhoods`}
           </span>
-          <select className="select" value={snapshot.slug} onChange={(event) => pick(event.target.value)} aria-label="Neighborhood">
-            <option value="">All of {city.name}</option>
-            {index.length === 0 && snapshot.slug && <option value={snapshot.slug}>{data?.name ?? snapshot.slug}</option>}
-            {[...new Set(index.map((e) => e.region))].map((region) => (
-              <optgroup key={region} label={region}>
-                {index.filter((e) => e.region === region).map((entry) => (
-                  <option key={entry.slug} value={entry.slug}>{entry.name}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
           {data && snapshot.mode === "free" && (
             <button type="button" className="tour-back show" onClick={leaveFree}>
               <span aria-hidden="true">↩</span> back to the tour
@@ -1406,7 +1382,6 @@ export function App() {
           {!story3d && snapshot.mode==="guided" && (chapter.kind==="hero" || (chapter.id==="trend" && density==="Prices")) &&
             <HomePoints map={map} homes={offered} pick={h=>{enterFree();openHome(h)}}/>}
           <Labels map={map} labels={chapter.labels} visible={!story3d && chapter.kind === "story" && settled && snapshot.mode==="guided"} onPick={chapter.id!=="homes"&&exploreAvailable ? lookAt : undefined} />
-          <Neighbors map={map} index={index} current={snapshot.slug} onPick={hop} hidden={explore !== "off" || snapshot.mode!=="guided" || chapter.id!=="hero"} />
 
           <div className={`hero ${chapter.kind === "hero" && snapshot.mode === "guided" ? "show" : ""}`}>
             <h1><em>{data.name}</em></h1>
@@ -1454,7 +1429,6 @@ export function App() {
                 Fly over it again
               </button>
             </div>
-            <NeighborhoodChips index={index} current={snapshot.slug} onPick={hop} title="Next door" />
           </div>
 
 
@@ -1469,6 +1443,12 @@ export function App() {
               </button>
             ))}
           </nav>
+
+          {/* The town selector at the bottom: the only way to another town. It stays with the story
+              and the free look so a reader can leave the chosen town only on purpose. */}
+          {(snapshot.mode === "guided" || snapshot.mode === "free") && (
+            <TownSelector index={index} slug={snapshot.slug} name={data.name} onPick={hop} />
+          )}
         </>
       )}
 
@@ -1519,6 +1499,7 @@ export function App() {
           {saleTip.address && <div className="sale-tip-address">{saleTip.address}</div>}
           <div className="sale-tip-meta">
             {saleTip.beds > 0 ? `${saleTip.beds} bd · ` : ""}
+            {saleTip.baths != null && saleTip.baths > 0 ? `${saleTip.baths} ba · ` : ""}
             {saleTip.sqft > 0 ? `${saleTip.sqft.toLocaleString()} sqft · ` : ""}
             {saleTip.kind === 0 ? "house" : saleTip.kind === 1 ? "condo" : "home"}
           </div>

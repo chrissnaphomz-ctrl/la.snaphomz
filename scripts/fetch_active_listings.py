@@ -11,7 +11,8 @@ listing id), and written as `active` in `cities/<city>/data/<slug>.json` in the 
 `sales`:
 
     [lon, lat, list price, sqft, kind (0 house, 1 condo, 2 other), beds,
-     months before the end of the sales window it was listed (negative = after), listing id, street address]
+     months before the end of the sales window it was listed (negative = after), listing id, street address,
+     baths (optional; null when the feed carries none)]
 
 Usage:
     python scripts/fetch_active_listings.py            # every neighborhood in cities/la
@@ -92,6 +93,20 @@ def kind_of(sub_type) -> int:
     return 2
 
 
+def baths_of(prop: dict) -> float | int | None:
+    """Total bathrooms from the listing's property block, or None when absent: never guessed."""
+    value = prop.get("bathroomsTotal")
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return int(number) if number == int(number) else number
+
+
 def address_key(address: str) -> str:
     """'1650 Capistrano Avenue' and '1650 Capistrano Ave Unit 2' collapse to one key per unit-less street line."""
     text = address.lower().replace(",", " ")
@@ -164,7 +179,7 @@ def fetch_neighborhood(slug: str) -> None:
             months_ago = (end_year * 12 + end_month) - (year * 12 + mon)
             price = listing.get("listPriceLow") or listing.get("listPrice")
             listing_id = record.get("listingId") or listing.get("listingId")
-            row = [lon, lat, int(price), int(prop.get("livingArea") or 0), kind_of(prop.get("propertySubType")), int(prop.get("bedroomsTotal") or 0), months_ago, str(listing_id), address]
+            row = [lon, lat, int(price), int(prop.get("livingArea") or 0), kind_of(prop.get("propertySubType")), int(prop.get("bedroomsTotal") or 0), months_ago, str(listing_id), address, baths_of(prop)]
             key = (address_key(address), round(lat, 3), round(lon, 3))
             # Across boards the newest listing of a home wins.
             if key not in seen or months_ago < seen[key][6]:

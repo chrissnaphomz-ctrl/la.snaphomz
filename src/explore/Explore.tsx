@@ -102,6 +102,8 @@ export type Sale3D = {
   listing: string;
   address: string;
   beds: number;
+  /** Bathrooms, when the data carries them (active listings from the MLS feed do). Absent means unknown. */
+  baths?: number | null;
   sqft: number;
   kind: number;
   /** "Apr 2026": the month it closed (sold) or was listed (for sale). */
@@ -298,7 +300,7 @@ function fillCard(card: HTMLElement, sale: Sale3D): void {
   card.append(el(`sale-tip-status is-${sale.status === "sold" ? "sold" : "sale"}`, sale.status === "sold" ? `Sold · ${sale.when}` : `For sale · ${sale.when}`));
   card.append(el("sale-tip-price", money(sale.price)));
   if (sale.address) card.append(el("sale-tip-address", sale.address));
-  const facts = [sale.beds > 0 ? `${sale.beds} bd` : "", sale.sqft > 0 ? `${sale.sqft.toLocaleString()} sqft` : "", saleKindName(sale.kind)].filter(Boolean);
+  const facts = [sale.beds > 0 ? `${sale.beds} bd` : "", sale.baths != null && sale.baths > 0 ? `${sale.baths} ba` : "", sale.sqft > 0 ? `${sale.sqft.toLocaleString()} sqft` : "", saleKindName(sale.kind)].filter(Boolean);
   card.append(el("sale-tip-meta", facts.join(" · ")));
   if (sale.listing) {
     const link = document.createElement("a");
