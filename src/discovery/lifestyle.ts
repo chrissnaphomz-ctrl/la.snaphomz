@@ -44,7 +44,7 @@ export const LIFESTYLES: Lifestyle[] = [
   },
   {
     id: "quiet",
-    label: "Neighbourhood quietness",
+    label: "Neighborhood quietness",
     hint: "Most homes under 65 dB from the national noise map.",
   },
   {

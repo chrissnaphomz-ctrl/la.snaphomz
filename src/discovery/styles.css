@@ -1892,3 +1892,445 @@
   top: 52px;
   z-index: 40;
 }
+
+/* ------------------------------------------------------------------ UX audit additions
+   Later rules win, as in the block above. Nothing here changes the phone bottom sheet's layout:
+   the dock wrapper opens up with `display: contents` and the collapse toggle is desktop-only. */
+
+/* 1. Sidebar: 390 px of dark glass on desktop with a collapse toggle tab on its right edge. */
+.disc-dock {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  height: 100%;
+  max-width: 100%;
+  min-height: 0;
+}
+.disc-col {
+  width: 390px;
+  max-width: min(390px, 100%);
+  background: linear-gradient(155deg, rgba(25, 38, 57, 0.74), rgba(13, 23, 38, 0.66) 58%);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  transition: transform 240ms ease, opacity 200ms ease;
+}
+.disc-panel-toggle {
+  position: absolute;
+  top: 18px;
+  /* Sits on the panel's right edge: 14 px over its padding, 8 px proud of the edge, so the map
+     keeps more than 70% of the width. */
+  left: calc(100% - 14px);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  font: 600 18px/1 var(--disc-body, "Instrument Sans", sans-serif);
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(13, 23, 38, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 160ms ease, background 160ms ease, border-color 160ms ease;
+}
+.disc-panel-toggle:hover {
+  color: var(--disc-lime, #dcf763);
+  background: rgba(13, 23, 38, 0.94);
+  border-color: rgba(220, 247, 99, 0.55);
+}
+.disc-root.is-panel-hidden .disc-col {
+  transform: translateX(calc(-100% - 44px));
+  opacity: 0;
+  pointer-events: none;
+}
+/* With the panel gone the same toggle moves to the map's left edge and brings it back. */
+.disc-root.is-panel-hidden .disc-panel-toggle {
+  left: 0;
+  margin-left: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* 2. Unified omnibox: grouped suggestions (Neighborhoods, Regions, ZIP Codes, Street Addresses). */
+.disc-omni {
+  max-height: min(64vh, 430px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.disc-omni-heading {
+  margin: 6px 9px 3px;
+  font-family: var(--disc-mono, "JetBrains Mono", monospace);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.58);
+}
+.disc-omni-group + .disc-omni-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.disc-omni button.disc-suggestion {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  color: #fff;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.disc-omni button.disc-suggestion:hover,
+.disc-omni button.disc-suggestion.is-active {
+  background: rgba(220, 247, 99, 0.12);
+}
+.disc-omni button.disc-suggestion:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.disc-suggestion-arrow {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 18px;
+  line-height: 1;
+}
+.disc-suggestion-price small {
+  display: block;
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  font-weight: 500;
+}
+.disc-omni-note {
+  margin: 4px 9px 6px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 12px;
+}
+.disc-omni-note.is-error {
+  color: #fda4af;
+}
+.disc-omni .disc-omni-foot {
+  margin: 6px 9px 3px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+}
+
+/* 3. "+ More filters": the remaining pills live in a popover; active ones also sit in the row. */
+.disc-lifestyle {
+  position: relative;
+}
+.disc-chip-more {
+  color: var(--disc-lime, #dcf763);
+  background: rgba(220, 247, 99, 0.08);
+  border-color: rgba(220, 247, 99, 0.45);
+  border-style: dashed;
+  font-weight: 600;
+}
+.disc-chip-more:hover,
+.disc-chip-more.is-open {
+  color: #fff;
+  background: rgba(220, 247, 99, 0.16);
+  border-color: rgba(220, 247, 99, 0.75);
+}
+.disc-more-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 26;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px;
+  background: rgba(10, 18, 31, 0.97);
+  border: 1px solid rgba(220, 247, 99, 0.34);
+  border-radius: 14px;
+  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.46);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  text-shadow: none;
+}
+
+/* 5. "Help me choose": the prompt popover opens upward from the actions row, over the filters. */
+.disc-actions {
+  position: relative;
+}
+.disc-chooser-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* 360 px keeps the popover inside the panel's visible area above the actions row; anything
+     longer scrolls inside the popover instead of being clipped at the panel's top edge. */
+  max-height: min(70vh, 360px);
+  overflow-y: auto;
+  padding: 12px;
+  background: rgba(10, 18, 31, 0.97);
+  border: 1px solid rgba(220, 247, 99, 0.38);
+  border-radius: 16px;
+  box-shadow: 0 20px 46px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  text-shadow: none;
+  pointer-events: auto;
+}
+.disc-chooser-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.disc-chooser-form {
+  display: flex;
+  gap: 6px;
+}
+.disc-chooser-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px 11px;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: #fff;
+  background: rgba(17, 24, 39, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+}
+.disc-chooser-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+.disc-chooser-input:focus {
+  border-color: var(--disc-lime, #dcf763);
+  box-shadow: 0 0 0 3px rgba(220, 247, 99, 0.2);
+}
+.disc-chooser-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.disc-chooser-starters .disc-opt {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.disc-chooser-label {
+  flex-basis: 100%;
+  margin: 0;
+  font-family: var(--disc-mono, "JetBrains Mono", monospace);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+}
+.disc-chooser-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.disc-chooser-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.62);
+}
+.disc-chooser-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #eaf0f9;
+}
+.disc-chooser-miss {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ffce92;
+}
+.disc-chooser-notes {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #c3cede;
+}
+.disc-chooser-notes.is-unsupported {
+  color: #ffce92;
+}
+
+/* Phones: the dock opens up so the bottom sheet lays out exactly as before; no collapse toggle. */
+@media (max-width: 900px) {
+  .disc-dock {
+    display: contents;
+  }
+  .disc-panel-toggle {
+    display: none;
+  }
+  .disc-col {
+    width: 100%;
+    max-width: 100%;
+  }
+  .disc-root.is-panel-hidden .disc-col {
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .disc-chooser-input {
+    font-size: 16px;
+  }
+  .disc-chooser-pop {
+    max-height: 58dvh;
+  }
+  /* On the bottom sheet the list and the "+ More filters" popover open where there is room:
+     the list stops above the sheet's bottom edge and the popover opens upward. */
+  .disc-omni {
+    max-height: min(52dvh, 330px);
+  }
+  .disc-more-pop {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+}
+
+/* Desktop density: enough room for two full result cards above the fold at 1440×900 without
+   scrolling. Phones keep their own spacing from the bottom-sheet rules above. */
+@media (min-width: 901px) {
+  .disc-col {
+    gap: 10px;
+    padding: 14px 16px;
+  }
+  .disc-head {
+    gap: 8px;
+  }
+  .disc-lede {
+    font-size: 13.5px;
+    line-height: 1.35;
+  }
+  .disc-lifestyle {
+    gap: 5px;
+    padding: 7px 0;
+  }
+  .disc-lifestyle-set {
+    gap: 5px;
+    margin-top: 6px;
+  }
+  .disc-chip {
+    padding: 5px 10px;
+    font-size: 12.5px;
+  }
+  .disc-chip-check {
+    width: 14px;
+    height: 14px;
+  }
+  .disc-actions .disc-btn {
+    padding: 8px 14px;
+  }
+  .disc-results-head {
+    padding: 2px 2px 8px;
+  }
+  .fit-order {
+    margin-bottom: 6px;
+  }
+  .fit-order select {
+    padding: 4px 6px;
+  }
+  .disc-rowwrap {
+    margin-bottom: 8px;
+    padding: 11px;
+  }
+}
+
+/* The full placeholder ("Search neighborhood, ZIP, or street address...") fits the 390 px panel. */
+.disc-input::placeholder {
+  font-size: 13px;
+}
+@media (max-width: 900px) {
+  .disc-input::placeholder {
+    font-size: 12.5px;
+  }
+}
+
+/* Audit pass: neutral wording for unmeasured data, a visible focus-sync row, and the
+   per-filter comparison cells. This block overrides earlier rules, so it stays at the end. */
+
+/* Missing coverage is a gap in the data, not a warning: the amber read as an error. Slate
+   neutral keeps the gap legible while the positive metrics stay the brightest thing on the card. */
+.disc-incomplete,
+.fit-gap,
+.fit-line.is-unknown,
+.disc-chooser-miss,
+.disc-chooser-notes.is-unsupported {
+  color: #c3cede;
+}
+
+/* The per-area gap is a quiet pill ("Not coastal" / "Not measured for this area"), not a badge. */
+.fit-gap {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 9px;
+  font: 500 12px/1.5 var(--disc-body);
+  color: #c3cede;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 999px;
+}
+
+/* The figures an area in the "Other areas" group does carry (commute, closed sales). */
+.fit-positive {
+  margin: 0;
+  padding: 0 4px;
+  font: 13px/1.4 var(--disc-body);
+  color: #c3cede;
+}
+
+/* Focus sync from the map: the row a hovered or keyboard-focused pin points at gets a lime edge,
+   a soft glow and a name colour that read even with no pointer over the list. */
+.disc-rowwrap:has(.disc-row.is-focused) {
+  background: rgba(220, 247, 99, 0.08);
+  border-color: rgba(220, 247, 99, 0.55);
+  box-shadow: 0 0 0 1px rgba(220, 247, 99, 0.22), 0 0 16px rgba(220, 247, 99, 0.14);
+}
+.disc-row.is-focused {
+  background: rgba(220, 247, 99, 0.18);
+  box-shadow: inset 3px 0 0 var(--disc-lime, #dcf763);
+}
+.disc-row.is-focused .disc-row-name {
+  color: #f2ffb8;
+}
+
+/* Comparison: evidence line under a value, and the met / not met / not measured states of the
+   reader's own filters. Unknown is muted and italic, never coloured like a miss. */
+.disc-cmp-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.55);
+}
+.disc-cmp-cell.is-met .disc-cmp-value {
+  color: var(--disc-lime, #dcf763);
+}
+.disc-cmp-cell.is-met .disc-cmp-note {
+  color: rgba(220, 247, 99, 0.78);
+}
+.disc-cmp-cell.is-missed .disc-cmp-value {
+  color: #ffd0d7;
+}
+.disc-cmp-cell.is-missed .disc-cmp-note {
+  color: rgba(255, 208, 215, 0.8);
+}
+.disc-cmp-cell.is-unknown .disc-cmp-value {
+  color: rgba(255, 255, 255, 0.6);
+  font-style: italic;
+}
+.disc-cmp-cell.is-unknown .disc-cmp-note {
+  color: rgba(255, 255, 255, 0.5);
+}

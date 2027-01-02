@@ -4,17 +4,21 @@
  *
  * It is presentational. It never ranks, never fetches and never moves the camera: the row calls
  * `onSelect`, the "Fly in" action calls `onOpen`, and hover or keyboard focus only calls
- * `onFocus`, which the map turns into a highlight.
+ * `onFocus`, which the map turns into a highlight. In the other direction, a map pin that is
+ * hovered or keyboard-focused arrives as `focused`: its row scrolls into view and its group,
+ * when it sits in "Other areas", unfolds to show it.
  *
  * A match block appears only when a hard filter is on, and it separates what the data answered
- * from what it could not: a met criterion is solid, an unknown one is highlighted and says so.
+ * from what it could not: a met criterion is solid, an unknown one gets a neutral pill saying
+ * what was not measured, and the area keeps its positive figures on a plain line of their own.
  */
 
 import { useEffect, useRef, useState } from "react";
 import type { Filters } from "../interaction/types";
 import { MAX_COMPARISON } from "../interaction/types";
-import type { Match } from "./rank";
+import type { Criterion, Match } from "./rank";
 import { digestFor } from "./rank";
+import type { DiscoveryEntry } from "./types";
 import { count, money, monthName } from "../lib/format";
 
 export type ResultsPanelProps = {
@@ -36,6 +40,30 @@ const ROW = "[data-disc-row] .disc-row";
 /** Whether any hard filter is on, which is when a match block has something to say. */
 export function filtersActive(filters: Filters): boolean {
   return filters.budgetMax != null || filters.homeType !== "any" || filters.lifestyle.length > 0;
+}
+
+/**
+ * The neutral pill for criteria the data could not answer. Beach access is the one gap with a
+ * plain-language answer: an inland area is "Not coastal", not an error. Any other gap names what
+ * was not measured, so the reader knows the area was kept for lack of data, not because it failed.
+ */
+export function gapPillText(unknown: Criterion[]): string {
+  if (unknown.length === 1 && unknown[0].id === "lifestyle-coastal") return "Not coastal";
+  if (unknown.length === 0) return "Not measured for this area";
+  return `Not measured for this area: ${unknown.map((c) => c.label).join(", ")}`;
+}
+
+/**
+ * The figures an area in the "Other areas" group does carry, as one plain line. Built only from
+ * what the entry holds: a missing commute or sales count is left out, never printed as zero or a dash.
+ */
+export function positiveMetrics(entry: DiscoveryEntry, digestCount: number | null): string | null {
+  const parts: string[] = [];
+  const core = (entry.commute ?? []).find((leg) => leg.kind === "core");
+  if (core?.minutes != null) parts.push(`${Math.round(core.minutes)} min to ${core.to ?? "Downtown LA"}`);
+  const closed = digestCount ?? entry.inventory?.closedSales ?? null;
+  if (closed != null) parts.push(`${count(closed)} closed sales`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export function ResultsPanel({
@@ -63,18 +91,25 @@ export function ResultsPanel({
   const partial = ordered.filter(m => !m.confident);
   const groups = showMatch ? [
     {region: "All filters met", matches: verified},
-    {region: "Missing data", matches: partial},
+    {region: "Other areas", matches: partial},
   ].filter(g => g.matches.length) : [{region: "Neighborhoods", matches: ordered}];
 
-  useEffect(() => {
-    if (!selected) return;
+  // Bring a row into view and unfold the group it sits in. Shared by the list's own selection and
+  // by the map: hovering or keyboard-focusing a map pin sets `focused` to the same slug.
+  const reveal = (slug: string) => {
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>(ROW) ?? [])]
-      .find(el => el.dataset.slug === selected);
+      .find(el => el.dataset.slug === slug);
     if (!row) return;
     const details = row.closest("details");
     if (details) details.open = true;
-    row.scrollIntoView({block:"nearest"});
+    row.scrollIntoView?.({block:"nearest"});
+  };
+  useEffect(() => {
+    if (selected) reveal(selected);
   }, [selected]);
+  useEffect(() => {
+    if (focused) reveal(focused);
+  }, [focused]);
   const full = compareIds.length >= MAX_COMPARISON;
 
   // Arrow keys walk the rows and highlight as they go; Tab keeps its normal order.
@@ -97,7 +132,7 @@ export function ResultsPanel({
     <section className={`disc-results ${collapsed ? "is-collapsed" : ""}`} aria-label="Matching neighborhoods">
       <button type="button" className="disc-results-head" onClick={onToggle} aria-expanded={!collapsed} aria-controls="disc-results-body">
         <span className="disc-kicker">
-          {showMatch ? `${verified.length} verified · ${partial.length} incomplete` : entries.length === 0 ? "No matches" : `${entries.length} area${entries.length === 1 ? "" : "s"}`}
+          {showMatch ? `${verified.length} match all filters · ${partial.length} other areas` : entries.length === 0 ? "No matches" : `${entries.length} area${entries.length === 1 ? "" : "s"}`}
         </span>
         <span className="disc-results-toggle">
           {collapsed ? "Show" : "Hide"}
@@ -118,11 +153,11 @@ export function ResultsPanel({
               </select>
             </label>
             {groups.map((group) => {
-              const incomplete = group.region === "Missing data";
+              const incomplete = group.region === "Other areas";
               const Wrapper = incomplete ? "details" : "section";
               return (
               <Wrapper key={group.region} open={incomplete && !verified.length ? true : undefined} className="disc-group" aria-label={group.region}>
-                {incomplete && <summary className="disc-incomplete">{verified.length ? "Other areas" : "No verified matches"} · {partial.length} with missing data</summary>}
+                {incomplete && <summary className="disc-incomplete">Other areas · {partial.length}</summary>}
                 <ul className="disc-list">
                   {group.matches.map((match) => {
                     const entry = match.entry;
@@ -130,6 +165,7 @@ export function ResultsPanel({
                     const median = digest?.medianPrice ?? null;
                     const sales = digest?.count ?? null;
                     const comparing = compareIds.includes(entry.slug);
+                    const positives = incomplete ? positiveMetrics(entry, sales) : null;
                     return (
                       <li
                         key={entry.slug}
@@ -198,10 +234,11 @@ export function ResultsPanel({
                             Fly in <span aria-hidden="true">→</span>
                           </button>
                         </span>
+                        {positives && <p className="fit-positive">{positives}</p>}
                         {showMatch && match.criteria.length > 0 && (
                           <div className="fit-summary">
                             {match.hasUnknown ?
-                              <span className="fit-gap">Unverified · {match.criteria.filter(c => c.state === "unknown").map(c => c.label).join(", ")}</span>
+                              <span className="fit-gap">{gapPillText(match.criteria.filter(c => c.state === "unknown"))}</span>
                               : <span className="fit-good">✓ {match.criteria.length === 1 ? match.criteria[0].label : `All ${match.criteria.length} checks passed`}</span>}
                             <details>
                               <summary>Sales &amp; evidence</summary>

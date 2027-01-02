@@ -90,7 +90,7 @@ const LIFESTYLES: Array<{ id: LifestyleId; label: string; test: (entry: Discover
   },
   {
     id: "quiet",
-    label: "Neighbourhood quietness",
+    label: "Neighborhood quietness",
     test: (entry) => {
       const loud = entry.noise?.shareLoud;
       const quiet = entry.noise?.shareQuiet;
@@ -223,6 +223,94 @@ export function matchesQuery(entry: DiscoveryEntry, query: string): boolean {
   return needle.split(/\s+/).every((word) => haystack.includes(word));
 }
 
+export type Judgement = {
+  criteria: Criterion[];
+  /** True when every hard constraint is met with known data. */
+  confident: boolean;
+  /** True when at least one hard constraint could not be evaluated. */
+  hasUnknown: boolean;
+};
+
+/**
+ * Judge one entry against the filters: the criteria it is scored on, whether it is a confident
+ * match, and whether any constraint could not be evaluated. Exported so the comparison table can
+ * report each area's state for the reader's selected filters through the same rules as the list.
+ */
+export function judge(entry: DiscoveryEntry, filters: Filters): Judgement {
+  const criteria: Criterion[] = [];
+  let confident = true;
+  let hasUnknown = false;
+
+  // Hard constraint 1: budget, judged against the home type the reader asked about.
+  if (filters.budgetMax != null) {
+    const { digest, label } = digestFor(entry, filters.homeType);
+    const median = digest?.medianPrice ?? null;
+    if (median == null) {
+      hasUnknown = true;
+      criteria.push({
+        id: "budget",
+        label: `Under ${money(filters.budgetMax)}`,
+        state: "unknown",
+        evidence: filters.homeType === "any" ? "No median sale price in this area's data" : `No ${filters.homeType} median in this area's data`,
+        source: null,
+      });
+    } else {
+      // Never exclude on the overall median when a type-specific one exists: a condo search is
+      // judged on condos, which is why digestFor picks the type first.
+      const met = median <= filters.budgetMax;
+      if (!met) confident = false;
+      criteria.push({
+        id: "budget",
+        label: `Under ${money(filters.budgetMax)}`,
+        state: met ? "met" : "missed",
+        evidence: `${money(median)} ${label}`,
+        source: entry.market.window ? `closed sales, ${entry.market.window.from} to ${entry.market.window.to}` : null,
+      });
+    }
+  }
+
+  // Hard constraint 2: home type must exist in the data at all.
+  if (filters.homeType !== "any") {
+    const digest = filters.homeType === "condo" ? entry.market.condos : entry.market.houses;
+    if (digest == null || (digest.count ?? 0) === 0) {
+      hasUnknown = true;
+      criteria.push({
+        id: "type",
+        label: filters.homeType === "condo" ? "Condos sold here" : "Houses sold here",
+        state: "unknown",
+        evidence: "No sales of this type in the last year's data",
+        source: null,
+      });
+    } else {
+      criteria.push({
+        id: "type",
+        label: filters.homeType === "condo" ? "Condos sold here" : "Houses sold here",
+        state: "met",
+        evidence: `${digest.count} sold, median ${digest.medianPrice != null ? money(digest.medianPrice) : "—"}`,
+        source: null,
+      });
+    }
+  }
+
+  // Hard constraint 3: each selected lifestyle chip must pass where the data can answer it.
+  // Unknown data is kept in the incomplete group, but a measured miss is filtered out. This is
+  // what makes the controls behave as filters instead of merely reshuffling unchanged results.
+  for (const id of filters.lifestyle) {
+    const lifestyle = LIFESTYLES.find((item) => item.id === id);
+    if (!lifestyle) continue;
+    const state = lifestyle.test(entry);
+    if (state === null) {
+      hasUnknown = true;
+      criteria.push({ id: `lifestyle-${id}`, label: lifestyle.label, state: "unknown", evidence: "Not measured in this area's data", source: null });
+    } else {
+      criteria.push({ id: `lifestyle-${id}`, label: lifestyle.label, state, evidence: lifestyle.evidence(entry), source: null });
+      if (state === "missed") confident = false;
+    }
+  }
+
+  return { criteria, confident, hasUnknown };
+}
+
 /**
  * Rank every entry against the filters. Entries that fail a hard constraint are dropped; entries
  * whose data cannot answer one are kept and flagged, so the UI can show them apart.
@@ -231,77 +319,7 @@ export function rank(entries: DiscoveryEntry[], filters: Filters): Match[] {
   const out: Match[] = [];
   for (const entry of entries) {
     if (!matchesQuery(entry, filters.query)) continue;
-    const criteria: Criterion[] = [];
-    let confident = true;
-    let hasUnknown = false;
-
-    // Hard constraint 1: budget, judged against the home type the reader asked about.
-    if (filters.budgetMax != null) {
-      const { digest, label } = digestFor(entry, filters.homeType);
-      const median = digest?.medianPrice ?? null;
-      if (median == null) {
-        hasUnknown = true;
-        criteria.push({
-          id: "budget",
-          label: `Under ${money(filters.budgetMax)}`,
-          state: "unknown",
-          evidence: filters.homeType === "any" ? "No median sale price in this area's data" : `No ${filters.homeType} median in this area's data`,
-          source: null,
-        });
-      } else {
-        // Never exclude on the overall median when a type-specific one exists: a condo search is
-        // judged on condos, which is why digestFor picks the type first.
-        const met = median <= filters.budgetMax;
-        if (!met) confident = false;
-        criteria.push({
-          id: "budget",
-          label: `Under ${money(filters.budgetMax)}`,
-          state: met ? "met" : "missed",
-          evidence: `${money(median)} ${label}`,
-          source: entry.market.window ? `closed sales, ${entry.market.window.from} to ${entry.market.window.to}` : null,
-        });
-      }
-    }
-
-    // Hard constraint 2: home type must exist in the data at all.
-    if (filters.homeType !== "any") {
-      const digest = filters.homeType === "condo" ? entry.market.condos : entry.market.houses;
-      if (digest == null || (digest.count ?? 0) === 0) {
-        hasUnknown = true;
-        criteria.push({
-          id: "type",
-          label: filters.homeType === "condo" ? "Condos sold here" : "Houses sold here",
-          state: "unknown",
-          evidence: "No sales of this type in the last year's data",
-          source: null,
-        });
-      } else {
-        criteria.push({
-          id: "type",
-          label: filters.homeType === "condo" ? "Condos sold here" : "Houses sold here",
-          state: "met",
-          evidence: `${digest.count} sold, median ${digest.medianPrice != null ? money(digest.medianPrice) : "—"}`,
-          source: null,
-        });
-      }
-    }
-
-    // Hard constraint 3: each selected lifestyle chip must pass where the data can answer it.
-    // Unknown data is kept in the incomplete group, but a measured miss is filtered out. This is
-    // what makes the controls behave as filters instead of merely reshuffling unchanged results.
-    for (const id of filters.lifestyle) {
-      const lifestyle = LIFESTYLES.find((item) => item.id === id);
-      if (!lifestyle) continue;
-      const state = lifestyle.test(entry);
-      if (state === null) {
-        hasUnknown = true;
-        criteria.push({ id: `lifestyle-${id}`, label: lifestyle.label, state: "unknown", evidence: "Not measured in this area's data", source: null });
-      } else {
-        criteria.push({ id: `lifestyle-${id}`, label: lifestyle.label, state, evidence: lifestyle.evidence(entry), source: null });
-        if (state === "missed") confident = false;
-      }
-    }
-
+    const { criteria, confident, hasUnknown } = judge(entry, filters);
     if (!confident) continue;
 
     // Score: filters supported by evidence, then a mild preference for a deeper sample, then a

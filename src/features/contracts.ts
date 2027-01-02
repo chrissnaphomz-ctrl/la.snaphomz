@@ -44,6 +44,11 @@ export type ComparisonProps = {
   onClose: () => void;
   /** Fly to an area without leaving the comparison. */
   onInspect: (slug: string) => void;
+  /**
+   * The reader's current filters, so the table can show each selected lifestyle filter per area
+   * through the same criteria the results list uses. Absent means no filters are shown.
+   */
+  filters?: Filters;
 };
 
 /* ------------------------------------------------------------------ property */

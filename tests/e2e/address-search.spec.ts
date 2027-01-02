@@ -21,9 +21,21 @@ async function mockAddressSearch(page: Page) {
   });
 }
 
+// The town story header keeps the MLS-only box.
 async function chooseAddress(page: Page) {
   const search = page.getByRole("combobox", { name: "Search an MLS address" });
   await expect(search).toBeVisible();
+  await search.fill("9999 Test View Dr");
+  const option = page.getByRole("option", { name: /9999 Test View Dr/ });
+  await expect(option).toBeVisible();
+  await option.click();
+}
+
+// The landing panel has one unified search box: neighborhoods, regions, ZIP codes and addresses.
+async function chooseLandingAddress(page: Page) {
+  const search = page.getByRole("combobox", { name: "Search neighborhood, ZIP, or street address" });
+  await expect(search).toBeVisible();
+  await expect(search).toHaveAttribute("placeholder", "Search neighborhood, ZIP, or street address...");
   await search.fill("9999 Test View Dr");
   const option = page.getByRole("option", { name: /9999 Test View Dr/ });
   await expect(option).toBeVisible();
@@ -64,7 +76,7 @@ test("landing-page address search enters the matching area and zooms to the home
   await mockAddressSearch(page);
 
   await page.goto("/#/");
-  await chooseAddress(page);
+  await chooseLandingAddress(page);
   const journey = page.locator(".address-journey");
   await expect(journey).toBeVisible();
   await expect(journey).toContainText("9999 Test View Dr");

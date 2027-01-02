@@ -10,12 +10,18 @@
  *   - Home types are not mixed silently: this surface compares the all-homes digest and says so.
  *     (ComparisonProps carries no home-type filter, so a condo-only comparison cannot be offered
  *     from here; see the handoff note.)
- *   - Commute is only compared to a destination every area actually measured.
+ *   - Commute is only compared to a destination every area actually measured, preferring the
+ *     city-core leg (Downtown LA).
+ *   - The reader's selected lifestyle filters are judged per area with the same criteria `rank()`
+ *     produces; unknown stays "Not measured" and is never shown as a miss.
  */
 
 import { Fragment, useEffect, useMemo, useRef } from "react";
 import type { ComparisonProps } from "../features/contracts";
 import type { DiscoveryEntry, MarketDigest } from "./types";
+import { EMPTY_FILTERS, type Filters } from "../interaction/types";
+import { judge, type CriterionState } from "./rank";
+import { LIFESTYLES, lifestyleLabel } from "./lifestyle";
 import { count, days, money, percent } from "../lib/format";
 
 /* ------------------------------------------------------------------ model */
@@ -25,6 +31,10 @@ export type ComparisonCell = {
   text: string;
   /** Why the figure is missing. Null when there is a figure. */
   reason: string | null;
+  /** The evidence line under the value, e.g. the figure a filter was judged on. */
+  note?: string | null;
+  /** For filter rows: how the area was judged. Absent on plain metric rows. */
+  state?: CriterionState;
 };
 
 export type ComparisonRow = {
@@ -75,13 +85,28 @@ export function comparisonPeriod(entries: DiscoveryEntry[]): ComparisonPeriod {
   };
 }
 
-/** The first destination every area measured, preferring the job centre. */
+/** The first destination every area measured, preferring the city core (Downtown LA). */
 export function sharedCommute(entries: DiscoveryEntry[]): string | null {
-  const sets = entries.map((entry) => new Set((entry.commute ?? []).map((leg) => leg.to).filter((to): to is string => Boolean(to))));
-  if (sets.length === 0) return null;
-  const common = [...sets[0]].filter((to) => sets.every((set) => set.has(to)));
-  if (common.length === 0) return null;
-  return common.includes("Downtown LA") ? "Downtown LA" : common[0];
+  if (entries.length === 0) return null;
+  const destinations = (kinds: string[] | null) =>
+    entries.map(
+      (entry) =>
+        new Set(
+          (entry.commute ?? [])
+            .filter((leg) => kinds == null || (leg.kind != null && kinds.includes(leg.kind)))
+            .map((leg) => leg.to)
+            .filter((to): to is string => Boolean(to)),
+        ),
+    );
+  // The core leg first: Downtown LA is the one destination every area is measured to, so the
+  // commute row compares the city-centre drive rather than whichever destination happens to come
+  // first in the data. Fall back to any destination every area shares.
+  for (const kinds of [["core"], ["core", "downtown"], null] as const) {
+    const sets = destinations(kinds as string[] | null);
+    const common = [...sets[0]].filter((to) => sets.every((set) => set.has(to)));
+    if (common.length > 0) return common.includes("Downtown LA") ? "Downtown LA" : common[0];
+  }
+  return null;
 }
 
 function marketRow(
@@ -118,8 +143,36 @@ const HAZARD_ROWS: Array<{ key: string; label: string }> = [
   { key: "shareInLiquefaction", label: "On liquefaction ground" },
 ];
 
+/**
+ * One row per lifestyle filter the reader has selected, judged per area with the same criteria
+ * `rank()` uses, so a card in the list and this table never disagree. Unknown data stays "Not
+ * measured" and is never shown as a miss.
+ */
+export function filterGroups(entries: DiscoveryEntry[], filters: Filters): ComparisonGroup[] {
+  if (entries.length === 0 || filters.lifestyle.length === 0) return [];
+  const judged = entries.map((entry) => judge(entry, filters));
+  const rows: ComparisonRow[] = filters.lifestyle.map((id) => {
+    const criterionId = `lifestyle-${id}`;
+    const label = judged.map((j) => j.criteria.find((c) => c.id === criterionId)?.label).find((text): text is string => Boolean(text)) ?? lifestyleLabel(id);
+    return {
+      id: `filter-${criterionId}`,
+      label,
+      hint: LIFESTYLES.find((item) => item.id === id)?.hint ?? null,
+      cells: judged.map((j) => {
+        const criterion = j.criteria.find((c) => c.id === criterionId);
+        if (!criterion || criterion.state === "unknown") {
+          return { text: "Not measured", reason: null, note: criterion?.evidence ?? "Not measured for this area", state: "unknown" as const };
+        }
+        if (criterion.state === "met") return { text: "✓ Met", reason: null, note: criterion.evidence, state: "met" as const };
+        return { text: "Not met", reason: null, note: criterion.evidence, state: "missed" as const };
+      }),
+    };
+  });
+  return [{ id: "filters", label: "Your filters", rows }];
+}
+
 /** Every comparable metric, grouped, in the order the comparison surface draws them. */
-export function comparisonRows(entries: DiscoveryEntry[]): ComparisonGroup[] {
+export function comparisonRows(entries: DiscoveryEntry[], filters: Filters = EMPTY_FILTERS): ComparisonGroup[] {
   if (entries.length === 0) return [];
 
   const destination = sharedCommute(entries);
@@ -171,6 +224,18 @@ export function comparisonRows(entries: DiscoveryEntry[]): ComparisonGroup[] {
     }),
   };
 
+  // Beach proximity: the share of homes within a mile (1,600 m) of the coast. Null means the
+  // area was not measured, and stays "—" with that reason; it is never drawn as 0%.
+  const beachShare: ComparisonRow = {
+    id: "beach-share",
+    label: "Homes within a mile of the beach",
+    hint: "Share of homes with a beach inside 1,600 m, straight-line distance. No figure means the area was not measured, not that the share is zero.",
+    cells: entries.map((entry) => {
+      const value = entry.amenities?.shareNearBeach1600m;
+      return value == null ? absent("Not measured for this area") : present(percent(value));
+    }),
+  };
+
   const amenities: ComparisonRow[] = AMENITY_ROWS.map(({ key, label }) => ({
     id: `amenity-${key}`,
     label,
@@ -193,6 +258,7 @@ export function comparisonRows(entries: DiscoveryEntry[]): ComparisonGroup[] {
   }));
 
   return [
+    ...filterGroups(entries, filters),
     {
       id: "market",
       label: "Closed sales",
@@ -212,7 +278,7 @@ export function comparisonRows(entries: DiscoveryEntry[]): ComparisonGroup[] {
     },
     { id: "inventory", label: "Inventory", rows: [active] },
     { id: "around", label: "Getting around", rows: [commute, walkability, quiet] },
-    { id: "amenities", label: "Within reach", rows: amenities },
+    { id: "amenities", label: "Within reach", rows: [beachShare, ...amenities] },
     { id: "hazards", label: "Hazard exposure", rows: hazards },
   ];
 }
@@ -236,12 +302,12 @@ export function comparisonSources(entries: DiscoveryEntry[]): string[] {
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function Comparison({ index, ids, onRemove, onAdd, onClose, onInspect }: ComparisonProps) {
+export function Comparison({ index, ids, onRemove, onAdd, onClose, onInspect, filters = EMPTY_FILTERS }: ComparisonProps) {
   const entries = useMemo(
     () => ids.map((id) => index.entries.find((entry) => entry.slug === id)).filter((entry): entry is DiscoveryEntry => Boolean(entry)),
     [index, ids],
   );
-  const groups = useMemo(() => comparisonRows(entries), [entries]);
+  const groups = useMemo(() => comparisonRows(entries, filters), [entries, filters]);
   const period = useMemo(() => comparisonPeriod(entries), [entries]);
   const sources = useMemo(() => comparisonSources(entries), [entries]);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -364,8 +430,12 @@ export function Comparison({ index, ids, onRemove, onAdd, onClose, onInspect }: 
                           {row.hint && <span className="disc-cmp-hint">{row.hint}</span>}
                         </th>
                         {row.cells.map((cell, position) => (
-                          <td key={entries[position].slug} className={`disc-cmp-cell ${cell.reason ? "is-missing" : ""}`}>
+                          <td
+                            key={entries[position].slug}
+                            className={["disc-cmp-cell", cell.reason ? "is-missing" : "", cell.state ? `is-${cell.state}` : ""].filter(Boolean).join(" ")}
+                          >
                             <span className="disc-cmp-value">{cell.text}</span>
+                            {cell.note && <span className="disc-cmp-note">{cell.note}</span>}
                             {cell.reason && <span className="disc-cmp-reason">{cell.reason}</span>}
                           </td>
                         ))}

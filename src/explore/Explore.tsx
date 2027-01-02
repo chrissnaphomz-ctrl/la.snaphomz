@@ -1053,6 +1053,18 @@ export function Explore({
     let alive = true;
     const mountedAt = performance.now();
     const height = window.innerHeight;
+    const fail = () => {
+      if (!alive) return;
+      setState("failed");
+      // A failed story backdrop must immediately reveal the MapLibre scene underneath. The
+      // backdrop's onExit is intentionally a no-op, so leaving story-3d on here would hide both
+      // renderers and strand the reader on a blank page during a Google outage.
+      if (backdrop) document.documentElement.classList.remove("story-3d");
+      unavailable.current?.();
+      // Default 3D must degrade to the working story map instead of trapping the reader on an
+      // unavailable provider screen.
+      setTimeout(() => alive && onExit(opened.current), 1400);
+    };
     loadMaps3d()
       .then((lib) => {
         if (!alive || !host.current) return;
@@ -1097,21 +1109,14 @@ export function Explore({
         map3d.addEventListener("gmp-steadychange", (event) => {
           if ((event as Event & { isSteady?: boolean }).isSteady) show();
         });
+        // A 3D map that cannot start (key not enabled for Maps 3D, blocked request, no WebGL) reports
+        // a `gmp-error` event on the element after importLibrary has already resolved. Treat it like
+        // a load failure, or the backdrop stays mounted with the flat map hidden underneath it.
+        map3d.addEventListener("gmp-error", fail);
         // A slow network still gets the view after a few seconds.
         setTimeout(show, 4500);
       })
-      .catch(() => {
-        if (!alive) return;
-        setState("failed");
-        // A failed story backdrop must immediately reveal the MapLibre scene underneath. The
-        // backdrop's onExit is intentionally a no-op, so leaving story-3d on here would hide both
-        // renderers and strand the reader on a blank page during a Google outage.
-        if (backdrop) document.documentElement.classList.remove("story-3d");
-        unavailable.current?.();
-        // Default 3D must degrade to the working story map instead of trapping the reader on an
-        // unavailable provider screen.
-        setTimeout(() => alive && onExit(opened.current), 1400);
-      });
+      .catch(fail);
     // The look-around chrome hides the story; a backdrop leaves the story's own chrome in place.
     if (!backdrop) document.documentElement.classList.add("exploring");
     else document.documentElement.classList.add("story-3d");

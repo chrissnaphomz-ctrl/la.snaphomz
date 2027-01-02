@@ -19,6 +19,7 @@ import { buildChapters, type Chapter } from "./story/chapters";
 import { useScrollStory } from "./story/useScrollStory";
 import { Headline, Swatch, saleMonth } from "./story/StoryChrome";
 import { DataPanel } from "./story/DataPanel";
+import { CityBackLink, CityProfile } from "./story/CityProfile";
 import { HAZARD_KEYS, type HazardGeometry, type IndexEntry, type Neighborhood } from "./types";
 import { priceHeatCells } from "./explore/priceGrid3d";
 import { build, city } from "./city";
@@ -178,6 +179,13 @@ export function App() {
   const camera = useCamera(map);
   const chapters = useMemo(() => (data ? buildChapters(data) : []), [data]);
   const { position, positionRef } = useScrollStory(chapters);
+  // The discovery entry that carries this town's drive-time legs, for the hero's city profile.
+  // It is null while the index loads (or if it failed), and the profile then leaves drive times
+  // out rather than guessing them.
+  const discoveryEntry = useMemo(
+    () => (data && discovery ? discovery.entries.find((entry) => entry.slug === data.slug) ?? null : null),
+    [data, discovery],
+  );
 
   const overview = snapshot.mode === "city";
   const comparing = snapshot.mode === "compare";
@@ -1306,6 +1314,7 @@ export function App() {
       {overview && index.length > 0 && (
         <CityMap
           index={index}
+          areas={discovery?.entries}
           focused={focusedArea}
           selected={selectedArea}
           compareIds={snapshot.comparisonIds}
@@ -1384,6 +1393,9 @@ export function App() {
           <Labels map={map} labels={chapter.labels} visible={!story3d && chapter.kind === "story" && settled && snapshot.mode==="guided"} onPick={chapter.id!=="homes"&&exploreAvailable ? lookAt : undefined} />
 
           <div className={`hero ${chapter.kind === "hero" && snapshot.mode === "guided" ? "show" : ""}`}>
+            {/* The city deep-dive header. A town picked on a card ("Fly in →") or in the bottom
+                TownSelector lands here; the story below is the rest of the dive. */}
+            <CityBackLink onBack={() => pick("")} />
             <h1><em>{data.name}</em></h1>
             <AddressSearch onPick={openAddressCandidate} />
             <p className="area-caption">Dashed line · approximate sales area, not city limits</p>
@@ -1392,9 +1404,14 @@ export function App() {
               <span className="is-sold"><i aria-hidden="true" />Orange · sold</span>
             </div>
             <p className="hero-body">{data.tagline}</p>
-            <p className="hero-sub">
-              {data.market.all.count.toLocaleString()} sales in the last year · median {money(data.market.all.medianPrice)} · {data.region}
-            </p>
+            {/* Sub-region, median price and closed sales as labelled figures (the old hero-sub
+                sentence, kept as the same three facts), then the evidence scorecard, the drive
+                times the discovery index carries, and the way into the Homes chapter. */}
+            <CityProfile
+              data={data}
+              entry={discoveryEntry}
+              onBrowseHomes={() => goToChapter(Math.max(0, chapters.findIndex((c) => c.id === "homes")))}
+            />
             <div className="sources-strip">
               <span>Built from</span> {city.credits}
             </div>
@@ -1564,7 +1581,7 @@ export function App() {
 
       {/* Adding an area happens on the landing list, which is the only place that can add one. */}
       {comparing && discovery && (
-        <Comparison index={discovery} ids={snapshot.comparisonIds} onRemove={(slug) => dispatch({ type: "compare-toggle", slug })} onAdd={() => pick("")} onClose={() => dispatch({ type: "compare-close", camera: camera.read() })} onInspect={(slug) => pick(slug)} />
+        <Comparison index={discovery} ids={snapshot.comparisonIds} filters={snapshot.filters} onRemove={(slug) => dispatch({ type: "compare-toggle", slug })} onAdd={() => pick("")} onClose={() => dispatch({ type: "compare-close", camera: camera.read() })} onInspect={(slug) => pick(slug)} />
       )}
 
       {snapshot.comparisonIds.length > 0 && !comparing && discovery && (

@@ -33,7 +33,11 @@ export function days(value: number | null | undefined): string {
   return `${Math.round(value)} days`;
 }
 
+/**
+ * "Oct 2025" from an ISO month "2025-10". The full year is deliberate: the two-digit form read
+ * as a two-day window ("Oct 25 – Oct 26") when it sat between two en dashes in a sales period.
+ */
 export function monthName(iso: string): string {
   const [year, month] = iso.split("-").map(Number);
-  return new Date(year, month - 1, 1).toLocaleString("en-US", { month: "short", year: "2-digit" });
+  return new Date(year, month - 1, 1).toLocaleString("en-US", { month: "short", year: "numeric" });
 }

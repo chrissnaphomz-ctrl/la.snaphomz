@@ -2,11 +2,28 @@ import maplibregl from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { money } from "./lib/format";
 import { collapseAttribution, mapAlive } from "./map/MapScene";
+import { AreaLegend, LayerBar } from "./map/OverviewHud";
+import {
+  NO_DATA_FILL,
+  areaFeatureCollection,
+  fillColorExpression,
+  pillLayerFilters,
+  pillTone,
+  scaleDomain,
+} from "./map/overviewLayers";
+import { fontsReady, pillImageId, putPillImage } from "./map/overviewPills";
 import { overviewStyle } from "./map/style";
+import type { DiscoveryEntry } from "./discovery/types";
 import type { IndexEntry } from "./types";
 import { city } from "./city";
 
 const SOURCE = "neighborhoods";
+const AREAS = "areas";
+const AREA_FILL = "area-fill";
+const PILLS = "pills";
+const PILL_FOCUS = "pill-focus";
+/** Stable empty list so the areas effect does not re-run on every render while the index loads. */
+const NO_AREAS: DiscoveryEntry[] = [];
 
 function terciles(values: number[]): [number, number] {
   const sorted = [...values].sort((a, b) => a - b);
@@ -16,6 +33,8 @@ function terciles(values: number[]): [number, number] {
 
 export type CityMapProps = {
   index: IndexEntry[];
+  /** Discovery entries with each area's data bounds and median price; shaded by the Price Heatmap. */
+  areas?: DiscoveryEntry[];
   /** Highlighted by hover or keyboard focus on the list. Never moves the camera. */
   focused: string | null;
   /** The area the reader clicked: shown as a ring, still no flight. */
@@ -31,18 +50,22 @@ export type CityMapProps = {
 };
 
 /**
- * The front door: every neighborhood on a stationary map of the county, labeled by median
- * price. Hover and click are deliberately separate: a hover or a click highlights a dot and its
- * list row, and only the explicit open action flies. That is what keeps the camera still while
- * someone reads the list.
+ * The front door: every neighborhood on a stationary map of the county, labeled by median price.
+ * Hover and click are deliberately separate: a hover or a click highlights a dot and its list row,
+ * and only the explicit open action flies. That is what keeps the camera still while someone reads
+ * the list. The Price Heatmap toggle only shows or hides the area fills; it never moves the camera.
  */
-export function CityMap({ index, focused, selected, compareIds, markers, onFocus, onSelect, onOpen }: CityMapProps) {
+export function CityMap({ index, areas = NO_AREAS, focused, selected, compareIds, markers, onFocus, onSelect, onOpen }: CityMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [ready, setReady] = useState(false);
+  // Pill textures are canvas-drawn; the symbol layers stay hidden until the images exist.
+  const [pillsReady, setPillsReady] = useState(false);
+  const [heatmap, setHeatmap] = useState(false);
   // The last pose this map wrote to the document, so cleanup can tell its own value from the story
   // map's and never erase a pose it did not write.
   const reported = useRef<string | null>(null);
+  const focusImage = useRef<string | null>(null);
   const handlers = useRef({ onFocus, onSelect, onOpen });
   handlers.current = { onFocus, onSelect, onOpen };
 
@@ -55,15 +78,19 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
       [Math.min(...lons), Math.min(...lats)],
       [Math.max(...lons), Math.max(...lats)],
     ];
+    // Keep the dots clear of the discovery column by reading its real right edge: the column's
+    // width is a layout choice (440 px, narrowed to 390 px) that this map should not hard-code.
+    const column = wide ? document.querySelector(".disc-col")?.getBoundingClientRect() : undefined;
+    const left = column && column.width > 0 ? Math.max(430, Math.round(column.right) + 14) : 480;
     const map = new maplibregl.Map({
       container: container.current,
       style: overviewStyle(),
       bounds,
-      // On phones the list covers the bottom of the screen, so keep the dots above it.
-      fitBoundsOptions: { padding: wide ? { top: 120, bottom: 50, left: 480, right: 50 } : { top: 180, bottom: Math.round(window.innerHeight * 0.4) + 40, left: 24, right: 24 } },
+      // On phones the list covers the bottom of the screen, so keep the dots above it; on wide
+      // screens leave room for the list column, the layer bar at the top and the legend at the bottom.
+      fitBoundsOptions: { padding: wide ? { top: 136, bottom: 56, left, right: 56 } : { top: 180, bottom: Math.round(window.innerHeight * 0.4) + 40, left: 24, right: 24 } },
       pitch: 0,
       bearing: 0,
-      maxPitch: 80,
       interactive: true, keyboard:false, doubleClickZoom:false, clickTolerance:6,
       attributionControl: { compact: true },
       fadeDuration: 100,
@@ -83,6 +110,17 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
             geometry: { type: "Point", coordinates: e.center },
           })),
         },
+      });
+      // The heatmap rectangles are each area's approximate data bounds (discovery-index `bounds`),
+      // not city limits. They sit under the dots and stay hidden, with no outline of any kind,
+      // until the Price Heatmap toggle is on.
+      map.addSource(AREAS, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: AREA_FILL,
+        type: "fill",
+        source: AREAS,
+        layout: { visibility: "none" },
+        paint: { "fill-color": NO_DATA_FILL, "fill-opacity": 0.6 },
       });
       map.addLayer({
         id: "dots",
@@ -113,26 +151,43 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
         filter: ["in", ["get", "slug"], ["literal", []]],
         paint: { "circle-radius": ["+", ["interpolate", ["linear"], ["get", "sales"], 100, 15, 1000, 21], 0], "circle-color": "rgba(251,146,60,0)", "circle-stroke-color": "#fb923c", "circle-stroke-width": 2 },
       });
+      // Price pills: one generated image per area ("Santa Monica · $1.8M") placed on the centre.
+      // The base layer lets MapLibre hide pills that would overlap (larger markets win the space,
+      // so nothing piles up); the highlight layer draws the focused pin larger with a lime glow
+      // and ignores placement so it always shows.
       map.addLayer({
-        id: "names",
+        id: PILLS,
         type: "symbol",
         source: SOURCE,
         layout: {
-          "text-field": ["get", "name"],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": wide ? 13 : 11,
-          "text-offset": [0, 1.1],
-          "text-anchor": "top",
-          "text-optional": true,
-          "text-padding": 4,
+          visibility: "none",
+          "icon-image": ["concat", "nh-pill-", ["get", "slug"]],
+          "icon-anchor": "center",
+          "icon-allow-overlap": false,
+          "icon-padding": 2,
+          "symbol-sort-key": ["-", 0, ["get", "sales"]],
         },
-        paint: { "text-color": "#ffffff", "text-halo-color": "#0b1220", "text-halo-width": 2 },
+      });
+      map.addLayer({
+        id: PILL_FOCUS,
+        type: "symbol",
+        source: SOURCE,
+        filter: ["==", ["get", "slug"], ""],
+        layout: {
+          visibility: "none",
+          "icon-image": ["concat", "nh-pill-", ["get", "slug"], "-on"],
+          "icon-anchor": "center",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+        },
       });
       collapseAttribution(map);
       setReady(true);
     });
     return () => {
       mapRef.current = null;
+      focusImage.current = null;
+      setPillsReady(false);
       setReady(false);
       map.remove();
       // Hand the hook back only if it still holds *this* map's pose. Unmounting the landing map as
@@ -188,18 +243,59 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
     const map = mapRef.current;
     if (!map || !ready || !mapAlive(map)) return;
     const bySlug = new Map(markers?.map(m => [m.slug,m]));
-    const labels: Record<string,string> = {};
     for (const entry of index) {
       const marker = bySlug.get(entry.slug);
       map.setFeatureState({ source: SOURCE, id: entry.slug }, {
         dim: markers !== null && !marker, partial: marker?.verified === false
       });
-      const price = marker ? marker.price : entry.medianPrice;
-      labels[entry.slug] = entry.name + (price ? "\n" + money(price) : "") + (marker?.verified === false ? " · incomplete" : "");
     }
-    map.setFilter("names", markers ? ["in", ["get","slug"], ["literal", [...bySlug.keys()]]] : null);
-    map.setLayoutProperty("names", "text-field", ["get", ["get", "slug"], ["literal", labels]]);
   }, [markers, index, ready]);
+
+  // Base pill textures. Redrawn whenever the filters change, so the price shown is the one the
+  // active home type is ranked on and partial markers move to the neutral slate look. Drawn after
+  // the web fonts are ready so the canvas text uses the app's own face.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !mapAlive(map)) return;
+    let cancelled = false;
+    void fontsReady().then(() => {
+      if (cancelled || !mapAlive(map) || mapRef.current !== map) return;
+      const bySlug = new Map(markers?.map(m => [m.slug,m]));
+      for (const entry of index) {
+        const marker = bySlug.get(entry.slug);
+        putPillImage(map, entry.slug, entry.name, marker ? marker.price : entry.medianPrice, pillTone(marker), false);
+      }
+      setPillsReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [index, markers, ready]);
+
+  // Pill visibility and the focused pin: the focused area leaves the base layer (so its pill is
+  // not drawn twice or crowded out) and gets its larger, glowing texture on the highlight layer.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !pillsReady || !mapAlive(map)) return;
+    const visible = markers ? markers.map((m) => m.slug) : index.map((e) => e.slug);
+    const { base, focus } = pillLayerFilters(focused, visible);
+    const focusSlug = focused && visible.includes(focused) ? focused : null;
+    const nextImage = focusSlug ? pillImageId(focusSlug, true) : null;
+    if (focusSlug) {
+      const entry = index.find((e) => e.slug === focusSlug);
+      const marker = markers?.find((m) => m.slug === focusSlug);
+      if (entry) putPillImage(map, entry.slug, entry.name, marker ? marker.price : entry.medianPrice, pillTone(marker), true);
+    }
+    if (map.getLayer(PILLS)) {
+      map.setFilter(PILLS, base);
+      map.setLayoutProperty(PILLS, "visibility", "visible");
+    }
+    if (map.getLayer(PILL_FOCUS)) {
+      map.setFilter(PILL_FOCUS, focus);
+      map.setLayoutProperty(PILL_FOCUS, "visibility", "visible");
+    }
+    // Only the current pin keeps a highlight texture in the atlas.
+    if (focusImage.current && focusImage.current !== nextImage && map.hasImage(focusImage.current)) map.removeImage(focusImage.current);
+    focusImage.current = nextImage;
+  }, [focused, markers, index, ready, pillsReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -208,6 +304,25 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
     if (map.getLayer("compared")) map.setFilter("compared", ["in", ["get", "slug"], ["literal", compareIds]]);
   }, [selected, compareIds, ready]);
 
+  // Area polygons follow the discovery entries (they can arrive after the map is built).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !mapAlive(map)) return;
+    const source = map.getSource(AREAS) as { setData?: (data: unknown) => void } | undefined;
+    source?.setData?.(areaFeatureCollection(areas));
+  }, [areas, ready]);
+
+  // Price Heatmap: fills shade by median price along the sequential ramp over the domain's
+  // low..high, neutral slate for areas without one. Off hides the fill entirely, so the landing
+  // map is the satellite base, dots and pills only.
+  const domain = useMemo(() => (heatmap ? scaleDomain(areas) : null), [areas, heatmap]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !mapAlive(map) || !map.getLayer(AREA_FILL)) return;
+    map.setLayoutProperty(AREA_FILL, "visibility", heatmap ? "visible" : "none");
+    if (heatmap) map.setPaintProperty(AREA_FILL, "fill-color", fillColorExpression(domain));
+  }, [heatmap, domain, ready]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !mapAlive(map)) return;
@@ -215,10 +330,12 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
     const slugAt = (event: MouseEvent): string | null => {
       if (!mapAlive(map)) return null;
       const rect = canvas.getBoundingClientRect();
-      const hit = map.queryRenderedFeatures([event.clientX - rect.left, event.clientY - rect.top], { layers: ["dots", "names"] })[0];
-      if (!hit) return null;
-      const slug = String(hit.properties.slug);
-      return map.getFeatureState({source:SOURCE,id:slug}).dim ? null : slug;
+      const hits = map.queryRenderedFeatures([event.clientX - rect.left, event.clientY - rect.top], { layers: ["dots", PILLS, PILL_FOCUS] });
+      for (const hit of hits) {
+        const slug = String(hit.properties?.slug ?? "");
+        if (slug && !map.getFeatureState({source:SOURCE,id:slug}).dim) return slug;
+      }
+      return null;
     };
     const onMove = (event: MouseEvent) => {
       if(event.buttons||map.isMoving())return;
@@ -248,7 +365,15 @@ export function CityMap({ index, focused, selected, compareIds, markers, onFocus
     };
   }, [ready]);
 
-  return <div ref={container} className="map map-live" aria-label={`Map of ${city.name} neighborhoods`} />;
+  return (
+    <>
+      <div ref={container} className="map map-live" aria-label={`Map of ${city.name} neighborhoods`} />
+      <div className="ov-hud">
+        <LayerBar heatmap={heatmap} onHeatmap={setHeatmap} />
+        {heatmap && <AreaLegend entries={areas} />}
+      </div>
+    </>
+  );
 }
 
 /** The shared price legend, so the map and the list agree on what the colours mean. */
